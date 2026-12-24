@@ -1,0 +1,63 @@
+# VDR plugin language source file.
+# This file is distributed under the same license as the vdrpilot package.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: vdr-vdrpilot 0.3.0\n"
+"Report-Msgid-Bugs-To: <see README>\n"
+"POT-Creation-Date: 2026-12-23 23:40+0100\n"
+"PO-Revision-Date: 2026-12-23 23:40+0100\n"
+"Last-Translator: \n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Live TV and remote control for iPhone and iPad"
+msgstr "Live-TV und Fernbedienung für iPhone und iPad"
+
+msgid "automatic"
+msgstr "automatisch"
+
+msgid "Video encoder"
+msgstr "Video-Encoder"
+
+msgid "Number of quality levels"
+msgstr "Anzahl Qualitätsstufen"
+
+msgid "Maximum picture height"
+msgstr "Maximale Bildhöhe"
+
+msgid "Pictures per second"
+msgstr "Bilder pro Sekunde"
+
+msgid "Audio bit rate (kbit/s)"
+msgstr "Ton-Bitrate (kbit/s)"
+
+msgid "Segment length (s)"
+msgstr "Segmentlänge (s)"
+
+msgid "Rewind buffer (s)"
+msgstr "Puffer zum Zurückspulen (s)"
+
+msgid "Simultaneous channels"
+msgstr "Gleichzeitige Kanäle"
+
+msgid "Priority"
+msgstr "Priorität"
+
+msgid "HTTP port (needs restart)"
+msgstr "HTTP-Port (Neustart nötig)"
+
+msgid "VDR Pilot is streaming"
+msgstr "VDR Pilot streamt gerade"
+
+msgid "never"
+msgstr "nie"
+
+msgid "always"
+msgstr "immer"
+
+msgid "Show menus in VDR Pilot instead of on TV"
+msgstr "Menüs in VDR Pilot statt am Fernseher"
