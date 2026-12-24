@@ -474,6 +474,22 @@ ApiReply cVdrApi::Play(int Id, const ApiRequest &Request)
   return ApiReply();
 }
 
+ApiReply cVdrApi::FindRecording(int Id, const ApiRequest &Request, RecordingFiles &Files)
+{
+  LOCK_RECORDINGS_READ;
+  const cRecording *Recording = Recordings->GetById(Id);
+  if (!Recording)
+     return UnknownRecording();
+  if (!SameStart(Request, Recording->Start()))
+     return Changed();
+  if (Recording->IsPesRecording())
+     return ApiReply::Error(501, "old_format", "recordings made by VDR versions before 1.7 can't be streamed");
+  Files.directory = Recording->FileName();
+  Files.name = Recording->Name();
+  Files.framesPerSecond = Recording->FramesPerSecond();
+  return ApiReply();
+}
+
 std::string cVdrApi::Grab(int Width, int Height, int Quality)
 {
   if (PilotOsdActive())

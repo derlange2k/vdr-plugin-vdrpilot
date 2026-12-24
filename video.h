@@ -69,7 +69,7 @@ private:
   AVFilterContext *source = NULL;
   int width = 0, height = 0, format = -1, colorspace = -1, range = -1;
   AVRational sar = { 0, 1 };
-  int64_t nextStart = 0; // where a rebuilt graph has to continue, 90 kHz
+  int64_t nextStart; // where a new graph has to start or continue, 90 kHz
   FramePtr filtered;
   PacketPtr packet;
   bool BuildGraph(const AVFrame *Frame);
@@ -77,8 +77,8 @@ private:
   bool Drain(void);
   bool Encode(int Index, AVFrame *Frame);
 public:
-  VideoPipeline(const VideoEncoder &Encoder, const std::vector<VideoVariant> &Variants, int SegmentSeconds, Output Output);
-  // Frame->pts must be in 90 kHz units, starting at 0 and increasing.
+  VideoPipeline(const VideoEncoder &Encoder, const std::vector<VideoVariant> &Variants, int SegmentSeconds, Output Output, int64_t Start = 0);
+  // Frame->pts must be in 90 kHz units, starting at the given time and increasing.
   bool Push(AVFrame *Frame);
   bool Flush(void);
   const std::string &Error(void) const { return error; } // reason of the last failure

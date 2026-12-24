@@ -25,6 +25,11 @@ Rendition::Rendition(bool IsVideo, const std::string &Uri, const PilotConfig &Co
 
 Rendition::~Rendition()
 {
+  CloseMuxer();
+}
+
+void Rendition::CloseMuxer(void)
+{
   if (muxer) {
      // No trailer: the unfinished segment is of no use to anybody.
      if (muxer->pb) {
@@ -32,7 +37,15 @@ Rendition::~Rendition()
         avio_context_free(&muxer->pb);
         }
      avformat_free_context(muxer);
+     muxer = NULL;
      }
+}
+
+void Rendition::Reset(void)
+{
+  CloseMuxer();
+  segments.clear();
+  sequence = -1;
 }
 
 int Rendition::WriteCallback(void *Opaque, PilotWriteBuf *Buf, int Size)
@@ -100,6 +113,12 @@ void Rendition::FinishSegment(int64_t End)
   changed.notify_all();
 }
 
+void Rendition::Finish(int64_t End)
+{
+  if (muxer && sequence >= 0)
+     FinishSegment(End);
+}
+
 bool Rendition::Write(AVPacket *Packet, const AVCodecContext *Encoder)
 {
   if (!muxer) {
@@ -110,8 +129,9 @@ bool Rendition::Write(AVPacket *Packet, const AVCodecContext *Encoder)
   if (!isVideo || Packet->flags & AV_PKT_FLAG_KEY) {
      int64_t n = pts / (segmentSeconds * 90000LL);
      if (sequence < 0) {
-        if (!isVideo) // the first packet starts a little early due to the encoder's delay
-           n = (pts + SEGMENT_SLACK) / (segmentSeconds * 90000LL);
+        // The first packet may start a little early due to the audio encoder's delay, or
+        // because the frame rate doesn't fit the segment length:
+        n = (pts + SEGMENT_SLACK) / (segmentSeconds * 90000LL);
         std::string c = isVideo ? AvcCodecs(Packet->data, Packet->size) : "mp4a.40.2";
         if (isVideo && c.empty() && Encoder->extradata)
            c = AvcCodecs(Encoder->extradata, Encoder->extradata_size);

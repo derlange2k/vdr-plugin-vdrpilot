@@ -353,6 +353,25 @@ HttpServer::Response HttpServer::Handle(const Request &Request)
      r.body = session->MasterPlaylist("../../s/" + session->id + "/");
      return r;
      }
+  if (path.size() == 3 && path[0] == "recording" && path[2] == "index.m3u8" && api) {
+     if (!api->Allowed(Request.ip))
+        return Error(403, "access_denied", "this address is not allowed by svdrphosts.conf or vdrpilothosts.conf");
+     ApiRequest request;
+     for (auto &a : Arguments(Request.query))
+         request.args[a.first] = a.second;
+     RecordingFiles files;
+     ApiReply reply = api->FindRecording(atoi(path[1].c_str()), request, files);
+     if (!reply.error.empty())
+        return Error(reply.status, reply.error, reply.message);
+     int status = 500;
+     std::string code, message;
+     std::shared_ptr<Session> session = manager.OpenRecording(files.directory, files.name, files.framesPerSecond, Request.client, status, code, message);
+     if (!session)
+        return Error(status, code, message);
+     r.type = PlaylistType;
+     r.body = session->MasterPlaylist("../../s/" + session->id + "/");
+     return r;
+     }
   if (path.size() >= 3 && path[0] == "s") {
      std::shared_ptr<Session> session = manager.Find(path[1]);
      if (!session)

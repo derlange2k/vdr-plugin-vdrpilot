@@ -40,6 +40,12 @@ struct ApiReply {
   }
 };
 
+struct RecordingFiles {
+  std::string directory;
+  std::string name;
+  double framesPerSecond = 0;
+};
+
 // All functions are called from several threads at the same time.
 class Api {
 public:
@@ -48,6 +54,8 @@ public:
   // network byte order.
   virtual bool Allowed(uint32_t Address) = 0;
   virtual ApiReply Handle(const ApiRequest &Request) = 0;
+  // Finds a recording by its id. The reply's 'error' is set if that's not possible.
+  virtual ApiReply FindRecording(int Id, const ApiRequest &Request, RecordingFiles &Files) = 0;
   // Returns the output device's current picture as JPEG, or an empty string if it
   // has none. Width and Height may be 0.
   virtual std::string Grab(int Width, int Height, int Quality) = 0;

@@ -4,10 +4,11 @@
  * See the README file for copyright information and how to reach the author.
  *
  * Usage: pilot-test [-p port] [-e encoder] [-f full frame rate 1|2] [-s segment seconds] [-x max sessions]
- *                   [-c seconds] [-l count] [-m] file.ts...
+ *                   [-c seconds] [-l count] [-m] [-r directory] [-F frames per second] file.ts...
  * -c simulates a channel that is encrypted for the first seconds, -l lets the
  * first streams lose their tuner after two seconds. -m shows a menu in the pictures
  * from /grab.jpg, SIGUSR1 switches to the next channel.
+ * -r serves a VDR recording as /recording/1/index.m3u8, -F gives its frame rate.
  * The files are available as channels 1, 2, ... and are repeated endlessly.
  */
 
@@ -85,6 +86,22 @@ public:
   }
 };
 
+// Provides just one recording.
+class TestApi : public Api {
+public:
+  RecordingFiles files;
+  bool Allowed(uint32_t) override { return true; }
+  ApiReply Handle(const ApiRequest &) override { return ApiReply::Error(404, "not_found", "not available in this test"); }
+  ApiReply FindRecording(int Id, const ApiRequest &, RecordingFiles &Files) override
+  {
+    if (Id != 1 || files.directory.empty())
+       return ApiReply::Error(404, "unknown_recording", "there is no such recording");
+    Files = files;
+    return ApiReply();
+  }
+  std::string Grab(int, int, int) override { return ""; }
+};
+
 // A half transparent box with an opaque frame and a pattern of single pixels.
 static bool TestMenu(OsdImage &Osd)
 {
@@ -116,8 +133,9 @@ int main(int argc, char *argv[])
   PilotLogToStderr = true;
   PilotConfig config;
   FileFactory factory;
+  TestApi api;
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:m")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -125,6 +143,8 @@ int main(int argc, char *argv[])
           case 's': config.segmentSeconds = atoi(optarg); break;
           case 'x': config.maxSessions = atoi(optarg); break;
           case 'c': EncryptedSeconds = atoi(optarg); break;
+          case 'r': api.files.directory = api.files.name = optarg; break;
+          case 'F': api.files.framesPerSecond = atof(optarg); break;
           case 'm': ShowMenu = true; break;
           case 'l': LoseCount = atoi(optarg); break;
           default: return 2;
@@ -141,7 +161,7 @@ int main(int argc, char *argv[])
      return 1;
   manager.Start();
   PictureGrabber grabber(factory, TestMenu);
-  HttpServer server(manager, grabber, [](uint32_t Address) { return Address == htonl(INADDR_LOOPBACK); });
+  HttpServer server(manager, grabber, [](uint32_t Address) { return Address == htonl(INADDR_LOOPBACK); }, &api);
   if (!server.Start(config.port))
      return 1;
   while (!Quit)

@@ -45,6 +45,7 @@ private:
   int64_t sequence = -1;
   int64_t segmentStart = 0;
   static int WriteCallback(void *Opaque, PilotWriteBuf *Buf, int Size);
+  void CloseMuxer(void);
   bool OpenMuxer(const AVCodecContext *Encoder);
   void FinishSegment(int64_t End);
 public:
@@ -53,7 +54,10 @@ public:
   Rendition(const Rendition &) = delete;
   Rendition &operator=(const Rendition &) = delete;
   bool Write(AVPacket *Packet, const AVCodecContext *Encoder);
+  void Finish(int64_t End); // completes the last segment
   // The caller must hold the mutex for all of these:
+  void Clear(void) { segments.clear(); }
+  void Reset(void); // for starting again at another position, transcoder thread only
   bool Ready(size_t Segments = 1) const { return segments.size() >= Segments; }
   const std::string &Codecs(void) const { return codecs; }
   int64_t LastSequence(void) const { return segments.empty() ? -1 : segments.back().sequence; }

@@ -74,12 +74,13 @@ std::vector<VideoVariant> SelectVariants(const PilotConfig &Config, const VideoE
 
 // --- VideoPipeline ---------------------------------------------------------
 
-VideoPipeline::VideoPipeline(const VideoEncoder &Encoder, const std::vector<VideoVariant> &Variants, int SegmentSeconds, Output Output)
+VideoPipeline::VideoPipeline(const VideoEncoder &Encoder, const std::vector<VideoVariant> &Variants, int SegmentSeconds, Output Output, int64_t Start)
 :choice(Encoder)
 ,variants(Variants)
 ,segmentTicks(int64_t(SegmentSeconds) * 90000)
 ,output(Output)
 ,branches(Variants.size())
+,nextStart(Start)
 ,filtered(av_frame_alloc())
 ,packet(av_packet_alloc())
 {

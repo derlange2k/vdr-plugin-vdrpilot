@@ -41,6 +41,7 @@ public:
   cVdrApi(const char *Version, AccessCheck Allowed);
   virtual bool Allowed(uint32_t Address) override { return allowed(Address); }
   virtual ApiReply Handle(const ApiRequest &Request) override;
+  virtual ApiReply FindRecording(int Id, const ApiRequest &Request, RecordingFiles &Files) override;
   virtual std::string Grab(int Width, int Height, int Quality) override;
   };
 

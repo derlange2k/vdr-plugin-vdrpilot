@@ -1,7 +1,8 @@
 This is a "plugin" for the Video Disk Recorder (VDR).
 
 Description:   Live TV (adaptive HLS stream), remote control, programme guide,
-               timers and recordings for the iOS app "VDR Pilot"
+               timers and recordings (also as a stream) for the iOS app
+               "VDR Pilot"
 License:       GNU General Public License, version 2 or later (see COPYING)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
                (built and tested with the headers of VDR 2.8.4 and FFmpeg 7.1)
@@ -57,7 +58,8 @@ There is no login and no encryption. Without further configuration, access is
 granted to:
 
   Live TV and picture (/live, /grab.jpg)   addresses in private networks
-  Remote control (/api)                    addresses in VDR's svdrphosts.conf
+  Remote control and recordings (/api,
+  /recording)                              addresses in VDR's svdrphosts.conf
 
 To change this, put a file vdrpilothosts.conf (same format as svdrphosts.conf)
 into the directory plugins/vdrpilot in VDR's configuration directory, which is
@@ -97,19 +99,34 @@ HTTP interface
   /grab.jpg                   Picture of the channel VDR is currently tuned to,
                               including the menu (see below). Optional:
                               ?width=1280&height=720&quality=80&channel=<channel>
+  /recording/<id>/index.m3u8  Recording with this id from /api/recordings (see
+                              below). Optional: ?start=<start time>
   /stop                       Stops this device's stream immediately
   /status                     Codecs and running streams as JSON
 
-/live and /stop accept an optional ?client=<any constant ID>. If a client starts
-another channel, its previous tuner is released. Without an ID the IP address
-counts. A stream that is no longer requested ends by itself after 20 seconds.
+/live, /recording and /stop accept an optional ?client=<any constant ID>. If a
+client starts another stream, its previous one is stopped and the tuner
+released. Without an ID the IP address counts. Live TV that is no longer
+requested ends by itself after 20 seconds.
 
 Errors are returned as {"error":"...","message":"..."}:
 
   404 unknown_channel, session_ended    501 no_encoder
   503 no_tuner, too_many_streams        504 no_signal (also: encrypted)
   503 no_picture (radio channel)        404 no_channel (VDR without a channel)
-  403 access_denied (see Access)
+  403 access_denied (see Access)        500 unreadable (recording's index)
+  504 unplayable (recording)            501 old_format (VDR before 1.7)
+
+Recordings
+----------
+
+A recording is offered with its full length, so the player can seek to any
+position. Only the part being watched is transcoded: the plugin stays about 20
+seconds ahead of the player and starts again somewhere else after a jump. No
+tuner is needed, but each device gets a transcoder of its own. While a recording
+is paused, transcoding stops after a minute; it may be continued within four
+hours. If a recording is still running, everything recorded before it was opened
+can be watched. VDR's own resume position is neither used nor changed.
 
 Remote control
 --------------
@@ -182,6 +199,8 @@ Test without VDR
 
   make pilot-test
   ./pilot-test recording.ts      then http://127.0.0.1:3080/live/1/index.m3u8
+  ./pilot-test -r /video/Name/2026-12-24.20.15.1-0.rec -F 25
+                                 then http://127.0.0.1:3080/recording/1/index.m3u8
 
 Not included: subtitles, teletext, Dolby multichannel sound (converted to
-stereo), playing recordings on the iPhone, IPv6.
+stereo), IPv6.

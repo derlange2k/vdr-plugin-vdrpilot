@@ -97,9 +97,9 @@ inline SwrContext *NewStereoResampler(const AVFrame *In, AVSampleFormat Format, 
 {
   SwrContext *swr = NULL;
 #ifdef PILOT_CH_LAYOUT
-  AVChannelLayout stereo;
+  AVChannelLayout stereo = {};
   av_channel_layout_default(&stereo, 2);
-  AVChannelLayout in;
+  AVChannelLayout in = {}; // av_channel_layout_copy() releases the previous contents
   if (In->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC)
      av_channel_layout_default(&in, In->ch_layout.nb_channels);
   else if (av_channel_layout_copy(&in, &In->ch_layout) < 0)

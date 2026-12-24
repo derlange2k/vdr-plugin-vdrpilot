@@ -1,5 +1,5 @@
 /*
- * session.c: A running live stream of one channel, and all of them together
+ * session.c: A running stream of a channel or recording, and all of them together
  *
  * See the README file for copyright information and how to reach the author.
  */
@@ -16,6 +16,14 @@
 #define SECOND 90000
 #define SCRAMBLED_TIMEOUT 40 // seconds to wait for an encrypted channel, players give up after about 60
 #define START_SEGMENTS 3 // players keep this distance to the end of a live playlist, and stall with less
+#define RECORDING_SEGMENT 2 // seconds, playlists of recordings list all segments, so these are a little longer
+#define RECORDING_WINDOW 70 // seconds of a recording that are kept in memory
+#define RECORDING_AHEAD 10 // segments to be made in advance
+#define RECORDING_NEAR 15 // segments to wait for, instead of starting again at another position
+#define RECORDING_IDLE 60 // seconds without a request until transcoding is suspended
+#define RECORDING_MAX_IDLE (4 * 3600) // seconds a recording may be paused
+#define RECORDING_TIMEOUT 25 // seconds to wait for a segment
+#define MAX_PADDING 30 // seconds to be added if a recording is shorter than its index says
 
 std::string JsonString(const std::string &s)
 {
@@ -93,13 +101,25 @@ static void AudioName(const char *Code, AVCodecID Codec, int Track, std::string 
 
 // --- Session ---------------------------------------------------------------
 
-Session::Session(const std::string &Id, const std::string &Key, const std::string &Name, const PilotConfig &Config, const CodecReport &Codecs, std::unique_ptr<StreamSource> Source)
+// A very short rest isn't worth a segment of its own.
+static int64_t SegmentCount(const RecordingReader *Reader, int SegmentSeconds)
+{
+  if (!Reader)
+     return 0;
+  int64_t segment = SegmentSeconds * int64_t(SECOND);
+  return std::max<int64_t>(1, (Reader->Length() + segment - SECOND / 2) / segment);
+}
+
+Session::Session(const std::string &Id, const std::string &Key, const std::string &Name, const PilotConfig &Config, const CodecReport &Codecs, std::unique_ptr<StreamSource> Source, std::unique_ptr<RecordingReader> Reader)
 :id(Id)
 ,key(Key)
 ,name(Name)
 ,config(Config)
 ,codecs(Codecs)
 ,source(std::move(Source))
+,reader(std::move(Reader))
+,length(reader ? std::min(reader->Length(), SegmentCount(reader.get(), Config.segmentSeconds) * Config.segmentSeconds * SECOND) : 0)
+,segmentCount(SegmentCount(reader.get(), Config.segmentSeconds))
 {
   Touch();
   lastProgress = lastAccess.load();
@@ -113,7 +133,11 @@ Session::~Session()
 void Session::Close(void)
 {
   std::lock_guard<std::mutex> lock(closeMutex);
-  stopping = true;
+  {
+    std::lock_guard<std::mutex> lock(mutex);
+    stopping = true;
+    changed.notify_all();
+  }
   source.reset(); // detaches from the device, there are no calls to buffer.Put() after this
   buffer.Close();
   if (thread.joinable())
@@ -122,6 +146,11 @@ void Session::Close(void)
 
 bool Session::Start(std::string &Error)
 {
+  if (reader) {
+     wanted = 0;
+     thread = std::thread(&Session::TranscodeRecording, this);
+     return true;
+     }
   if (!source->Start(buffer, Error))
      return false;
   thread = std::thread(&Session::Transcode, this);
@@ -130,7 +159,10 @@ bool Session::Start(std::string &Error)
 
 int Session::ReadCallback(void *Opaque, uint8_t *Buf, int Size)
 {
-  int n = ((Session *)Opaque)->buffer.Get(Buf, Size);
+  Session *s = (Session *)Opaque;
+  if (s->reader && s->Interrupted())
+     return AVERROR_EOF;
+  int n = s->reader ? s->reader->Read(Buf, Size) : s->buffer.Get(Buf, Size);
   return n > 0 ? n : AVERROR_EOF;
 }
 
@@ -139,14 +171,138 @@ void Session::Transcode(void)
   std::string e;
   if (!Run(e) && !stopping)
      PilotLog(PLOG_ERROR, "stream of '%s' failed: %s", name.c_str(), e.c_str());
-  // Free the encoders right away, GPUs allow only a limited number of them:
-  pipeline.reset();
-  decoders.clear();
-  early.clear();
+  FreeTranscoder();
   std::lock_guard<std::mutex> lock(mutex);
   error = e.empty() ? "the stream has ended" : e;
   ended = true;
   changed.notify_all();
+}
+
+// Done right after use, because GPUs allow only a limited number of encoders.
+void Session::FreeTranscoder(void)
+{
+  pipeline.reset();
+  decoders.clear();
+  silent.clear();
+  early.clear();
+  lastPicture.reset();
+  videoStream = clockStream = -1;
+  started = false;
+}
+
+void Session::TranscodeRecording(void)
+{
+  std::string e;
+  std::unique_lock<std::mutex> lock(mutex);
+  while (!stopping) {
+        changed.wait(lock, [this] { return stopping || wanted >= 0; });
+        if (stopping)
+           break;
+        runFirst = requested = wanted;
+        wanted = -1;
+        suspended = false;
+        running = true;
+        for (auto &r : renditions)
+            r->Reset();
+        lock.unlock();
+        begin = runFirst * config.segmentSeconds * SECOND;
+        clockStart = reader->Seek(begin);
+        bool ok = false;
+        if (clockStart < 0)
+           e = "can't read the recording's files";
+        else
+           ok = Run(e) && (Interrupted() || Finish());
+        FreeTranscoder();
+        lock.lock();
+        running = false;
+        if (suspended) {
+           for (auto &r : renditions)
+               r->Clear();
+           }
+        if (!ok && !Interrupted()) {
+           PilotLog(PLOG_ERROR, "stream of '%s' failed: %s", name.c_str(), e.c_str());
+           break;
+           }
+        if (ok && !Interrupted() && !ready) { // a very short recording
+           ready = !renditions.empty();
+           for (auto &r : renditions)
+               ready &= r->Ready();
+           if (!ready) {
+              e = "the recording contains neither picture nor sound that can be decoded";
+              break;
+              }
+           }
+        changed.notify_all();
+        }
+  error = e.empty() ? "the stream has ended" : e;
+  ended = true;
+  changed.notify_all();
+}
+
+// Keeps the transcoder from making the whole recording at once.
+bool Session::WaitForPlayer(void)
+{
+  std::unique_lock<std::mutex> lock(mutex);
+  changed.wait(lock, [this] { return Interrupted() || LastSequence() < requested + RECORDING_AHEAD; });
+  return !Interrupted();
+}
+
+// At the end of a recording. The playlist has promised a certain length, so make sure
+// that all of its segments exist.
+bool Session::Finish(void)
+{
+  if (pipeline && lastPicture) {
+     for (int64_t end = std::min(length, position + MAX_PADDING * SECOND); position + step < end && !Interrupted(); ) {
+         position += step;
+         lastPicture->pts = position;
+         if (!pipeline->Push(lastPicture.get()))
+            return false;
+         }
+     if (!pipeline->Flush())
+        return false;
+     }
+  position = std::min(length, std::max(begin, position + step));
+  for (auto &d : decoders) {
+      if (d.second.audio && !d.second.audio->FillUntil(position))
+         return false;
+      }
+  for (auto &s : silent) {
+      if (!s.second->FillUntil(position))
+         return false;
+      }
+  for (auto &r : renditions)
+      r->Finish(position);
+  return true;
+}
+
+// The caller must hold the mutex, except for the transcoder thread.
+std::shared_ptr<Rendition> Session::FindRendition(const std::string &Uri) const
+{
+  for (auto &r : renditions) {
+      if (r->uri == Uri)
+         return r;
+      }
+  return nullptr;
+}
+
+// The caller must hold the mutex. The first rendition is a video if there is one.
+int64_t Session::LastSequence(void) const
+{
+  return renditions.empty() ? -1 : renditions.front()->LastSequence();
+}
+
+bool Session::Suspend(void)
+{
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!reader || suspended || !ready)
+     return false;
+  suspended = true;
+  if (!running) {
+     for (auto &r : renditions)
+         r->Clear();
+     }
+  changed.notify_all();
+  return true;
 }
 
 bool Session::Run(std::string &Error)
@@ -173,10 +329,12 @@ bool Session::Run(std::string &Error)
      for (unsigned i = 0; i < input->nb_streams; i++)
          radio &= input->streams[i]->codecpar->codec_type != AVMEDIA_TYPE_VIDEO;
      PacketPtr packet(av_packet_alloc());
-     while (!stopping && (r = av_read_frame(input, packet.get())) >= 0) {
+     while (!stopping && (!reader || WaitForPlayer()) && (r = av_read_frame(input, packet.get())) >= 0) {
            ok = HandlePacket(input, packet.get());
            av_packet_unref(packet.get());
            if (!ok)
+              break;
+           if (reader && started && position >= length + 2 * SECOND) // sound comes later than the picture
               break;
            }
      if (ok)
@@ -218,6 +376,12 @@ bool Session::HandlePacket(AVFormatContext *Input, AVPacket *Packet)
         videoStream = Packet->stream_index;
      if (radio || Packet->stream_index != videoStream)
         return true;
+     // A recording is read from an independent picture whose time is known. Others may
+     // precede it when displayed, but these can't be decoded:
+     if (reader && !started && Packet->pts != AV_NOPTS_VALUE) {
+        StartClock(av_rescale_q(Packet->pts, stream->time_base, TIMEBASE_90K));
+        position--;
+        }
      }
   else if (type != AVMEDIA_TYPE_AUDIO)
      return true;
@@ -263,8 +427,8 @@ bool Session::HandlePacket(AVFormatContext *Input, AVPacket *Packet)
 
 void Session::StartClock(int64_t Pts)
 {
-  offset = -Pts;
-  position = 0;
+  offset = clockStart - Pts;
+  position = clockStart;
   started = true;
   std::lock_guard<std::mutex> lock(mutex);
   startTime = time(NULL);
@@ -279,7 +443,7 @@ bool Session::Advance(int64_t &Pts)
      if (Pts == AV_NOPTS_VALUE)
         return false;
      StartClock(Pts);
-     Pts = 0;
+     Pts = clockStart;
      return true;
      }
   int64_t t = Pts == AV_NOPTS_VALUE ? position + step : Pts + offset;
@@ -297,8 +461,9 @@ bool Session::Advance(int64_t &Pts)
 
 bool Session::HandleVideo(Decoder &Decoder, AVFrame *Frame)
 {
-  bool first = !started;
   if (!Advance(Frame->pts))
+     return true;
+  if (reader && (Frame->pts < begin || Frame->pts >= length))
      return true;
   if (!pipeline) {
      AVRational fps = Decoder.codec->framerate;
@@ -307,21 +472,31 @@ bool Session::HandleVideo(Decoder &Decoder, AVFrame *Frame)
      std::vector<VideoVariant> variants = SelectVariants(config, codecs.video, Frame->height, fps);
      std::vector<std::shared_ptr<Rendition>> list;
      for (size_t i = 0; i < variants.size(); i++) {
+         if (auto r = FindRendition("v" + std::to_string(i))) { // the transcoder of a recording was started again
+            list.push_back(r);
+            variants[i] = r->video;
+            continue;
+            }
          auto r = std::make_shared<Rendition>(true, "v" + std::to_string(i), config, mutex, changed);
          r->video = variants[i];
          list.push_back(r);
          PilotLog(PLOG_INFO, "'%s': %dx%d -> %dx%d, %.4g fps, %d kbit/s (%s)", name.c_str(), Frame->width, Frame->height,
                   variants[i].width, variants[i].height, av_q2d(variants[i].fps), variants[i].kbps, codecs.video.name.c_str());
          }
+     bool again = !renditions.empty() && renditions.front()->isVideo;
      pipeline.reset(new VideoPipeline(codecs.video, variants, config.segmentSeconds, [list](int Variant, AVPacket *Packet, const AVCodecContext *Encoder) {
        list[Variant]->Write(Packet, Encoder);
-       }));
-     std::lock_guard<std::mutex> lock(mutex);
-     renditions.insert(renditions.begin(), list.begin(), list.end());
+       }, begin));
+     if (!again) {
+        std::lock_guard<std::mutex> lock(mutex);
+        renditions.insert(renditions.begin(), list.begin(), list.end());
+        }
      }
   if (!pipeline->Push(Frame))
      return false;
-  if (first) {
+  if (reader)
+     lastPicture.reset(av_frame_clone(Frame));
+  if (!early.empty()) {
      std::vector<std::pair<int, FramePtr>> frames;
      frames.swap(early);
      for (auto &f : frames) {
@@ -329,12 +504,39 @@ bool Session::HandleVideo(Decoder &Decoder, AVFrame *Frame)
             return false;
          }
      }
+  if (!FillAudio())
+     return false;
+  CheckReady();
+  return true;
+}
+
+bool Session::FillAudio(void)
+{
   // Audio is normally received up to one second after the picture it belongs to.
+  const int64_t until = position - 3 * SECOND;
   for (auto &d : decoders) {
-      if (d.second.audio && !d.second.audio->FillUntil(position - 3 * SECOND))
+      if (d.second.audio && !d.second.audio->FillUntil(until))
          return false;
       }
-  CheckReady();
+  if (!reader || until < begin)
+     return true;
+  // Players know the tracks from where they have started, so all of them have to exist
+  // in the entire recording. Only this thread changes 'renditions'.
+  for (auto &r : renditions) {
+      bool used = r->isVideo || silent.count(r->uri);
+      for (auto &d : decoders)
+          used |= d.second.rendition == r;
+      if (!used) {
+         std::unique_ptr<AudioTrack> track(new AudioTrack([r](AVPacket *Packet, const AVCodecContext *Encoder) { r->Write(Packet, Encoder); }));
+         if (!track->Open(codecs.audioEncoder, config.audioKbps, begin))
+            return false;
+         silent[r->uri] = std::move(track);
+         }
+      }
+  for (auto &s : silent) {
+      if (!s.second->FillUntil(until))
+         return false;
+      }
   return true;
 }
 
@@ -363,18 +565,37 @@ bool Session::HandleAudio(int Stream, Decoder &Decoder, FramePtr Frame)
   else if (Frame->pts != AV_NOPTS_VALUE)
      Frame->pts += offset;
   if (Frame->pts != AV_NOPTS_VALUE) {
-     if (Frame->pts < 0 || Frame->pts > position + 5 * SECOND || Frame->pts < position - 5 * SECOND)
+     if (Frame->pts < begin || (reader && Frame->pts >= length) || Frame->pts > position + 5 * SECOND || Frame->pts < position - 5 * SECOND)
         return true; // before the start, or next to an interruption
      }
   else if (!Decoder.audio)
      return true;
+  if (!Decoder.audio && reader) {
+     if (auto r = FindRendition("a" + std::to_string(Decoder.track))) { // the transcoder was started again
+        auto s = silent.find(r->uri);
+        if (s != silent.end()) {
+           Decoder.audio = std::move(s->second);
+           silent.erase(s);
+           }
+        else {
+           Decoder.audio.reset(new AudioTrack([r](AVPacket *Packet, const AVCodecContext *Encoder) { r->Write(Packet, Encoder); }));
+           if (!Decoder.audio->Open(codecs.audioEncoder, config.audioKbps, begin))
+              return false;
+           }
+        Decoder.rendition = r;
+        }
+     else if (ready) { // too late, players already have the list of tracks
+        Decoder.failed = true;
+        return true;
+        }
+     }
   if (!Decoder.audio) {
      const int64_t segment = config.segmentSeconds * SECOND;
      auto r = std::make_shared<Rendition>(false, "a" + std::to_string(Decoder.track), config, mutex, changed);
      r->name = Decoder.label;
      r->language = Decoder.language;
      std::unique_ptr<AudioTrack> track(new AudioTrack([r](AVPacket *Packet, const AVCodecContext *Encoder) { r->Write(Packet, Encoder); }));
-     if (!track->Open(codecs.audioEncoder, config.audioKbps, Frame->pts / segment * segment))
+     if (!track->Open(codecs.audioEncoder, config.audioKbps, reader ? begin : Frame->pts / segment * segment))
         return false;
      Decoder.audio = std::move(track);
      Decoder.rendition = r;
@@ -391,10 +612,8 @@ bool Session::HandleAudio(int Stream, Decoder &Decoder, FramePtr Frame)
   if (!Decoder.audio->Push(Frame.get()))
      return false;
   if (radio) {
-     for (auto &d : decoders) {
-         if (d.second.audio && !d.second.audio->FillUntil(position - 3 * SECOND))
-            return false;
-         }
+     if (!FillAudio())
+        return false;
      CheckReady();
      }
   return true;
@@ -406,7 +625,7 @@ void Session::CheckReady(void)
   int64_t last = -1;
   bool all = !renditions.empty();
   for (auto &r : renditions) {
-      all &= r->Ready(START_SEGMENTS);
+      all &= r->Ready(reader ? 2 : START_SEGMENTS);
       last = std::max(last, r->LastSequence());
       }
   static thread_local int64_t reported = -1; // each session has its own thread
@@ -422,6 +641,8 @@ void Session::CheckReady(void)
 
 std::string Session::FailureReason(void) const
 {
+  if (reader)
+     return "the server is too slow to transcode this recording";
   if (buffer.MostlyScrambled())
      return "the channel is encrypted and can't be decrypted";
   if (buffer.Empty())
@@ -436,6 +657,8 @@ bool Session::Dead(std::string &Reason)
      Reason = error;
      return true;
      }
+  if (reader)
+     return false;
   if (!source->Alive()) {
      lost = true;
      Reason = "the tuner was needed for something else, or the channel has changed";
@@ -510,20 +733,55 @@ std::string Session::MasterPlaylist(const std::string &Prefix) const
 std::string Session::MediaPlaylist(const std::string &Uri) const
 {
   std::lock_guard<std::mutex> lock(mutex);
-  for (auto &r : renditions) {
-      if (r->uri == Uri && r->Ready())
-         return r->Playlist(startTime);
+  std::shared_ptr<Rendition> r = FindRendition(Uri);
+  if (!r)
+     return "";
+  if (!reader)
+     return r->Ready() ? r->Playlist(startTime) : "";
+  std::string p = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-TARGETDURATION:" + std::to_string(config.segmentSeconds) + "\n#EXT-X-MEDIA-SEQUENCE:0\n";
+  for (int64_t i = 0; i < segmentCount; i++) {
+      double seconds = std::min<int64_t>(config.segmentSeconds * SECOND, length - i * config.segmentSeconds * SECOND) / double(SECOND);
+      p += "#EXTINF:" + Decimal(seconds, 5) + ",\n" + Uri + "/" + std::to_string(i) + ".ts\n";
       }
-  return "";
+  return p + "#EXT-X-ENDLIST\n";
 }
 
-SegmentData Session::GetSegment(const std::string &Uri, int64_t Sequence) const
+SegmentData Session::GetSegment(const std::string &Uri, int64_t Sequence)
 {
-  std::lock_guard<std::mutex> lock(mutex);
-  for (auto &r : renditions) {
-      if (r->uri == Uri)
-         return r->Find(Sequence);
-      }
+  const auto deadline = Clock::now() + std::chrono::seconds(RECORDING_TIMEOUT);
+  bool asked = false;
+  std::unique_lock<std::mutex> lock(mutex);
+  std::shared_ptr<Rendition> r = FindRendition(Uri);
+  if (!r)
+     return nullptr;
+  if (!reader)
+     return r->Find(Sequence);
+  if (Sequence < 0 || Sequence >= segmentCount)
+     return nullptr;
+  while (!ended && !stopping) {
+        if (wanted < 0 && !suspended && Sequence >= runFirst && Sequence > requested && Sequence <= std::max(runFirst, LastSequence()) + RECORDING_NEAR) {
+           requested = Sequence;
+           changed.notify_all(); // the transcoder may be waiting for this
+           }
+        if (SegmentData data = r->Find(Sequence))
+           return data;
+        bool coming;
+        if (wanted >= 0)
+           coming = Sequence >= wanted && Sequence <= wanted + RECORDING_NEAR;
+        else
+           coming = running && !suspended && Sequence >= runFirst && Sequence > r->LastSequence() && Sequence <= std::max(runFirst, LastSequence()) + RECORDING_NEAR;
+        if (!coming) {
+           if (asked) // the player has gone somewhere else in the meantime
+              return nullptr;
+           asked = true;
+           wanted = Sequence;
+           suspended = false;
+           changed.notify_all();
+           }
+        if (changed.wait_until(lock, deadline) == std::cv_status::timeout)
+           return nullptr;
+        Touch();
+        }
   return nullptr;
 }
 
@@ -543,7 +801,8 @@ std::string Session::StatusJson(void) const
   char s[160];
   snprintf(s, sizeof(s), "\"ready\":%s,\"idleSeconds\":%.0f,\"bufferPercent\":%d,\"droppedPackets\":%" PRIu64,
            ready ? "true" : "false", IdleSeconds(), buffer.FillPercent(), buffer.Dropped());
-  return "{\"channel\":" + JsonString(key) + ",\"name\":" + JsonString(name) + "," + s + ",\"variants\":[" + variants + "],\"audio\":[" + audio + "]}";
+  std::string what = reader ? "\"recording\":true" : "\"channel\":" + JsonString(key);
+  return "{" + what + ",\"name\":" + JsonString(name) + "," + s + ",\"variants\":[" + variants + "],\"audio\":[" + audio + "]}";
 }
 
 // --- SessionManager --------------------------------------------------------
@@ -663,6 +922,32 @@ std::shared_ptr<Session> SessionManager::TryOpen(const std::string &Channel, con
      Error = "there is no such channel";
      return nullptr;
      }
+  return Enter(key, name, Client, [&](PilotConfig Config, const CodecReport &Codecs) {
+    return std::make_shared<Session>(NewId(), key, name, Config, Codecs, factory.Create(key, Config.priority));
+    }, Status, Code, Error, Lost);
+}
+
+std::shared_ptr<Session> SessionManager::OpenRecording(const std::string &Directory, const std::string &Name, double FramesPerSecond, const std::string &Client, int &Status, std::string &Code, std::string &Error)
+{
+  std::unique_ptr<RecordingReader> reader(new RecordingReader(Directory, FramesPerSecond));
+  if (!reader->Load(Error)) {
+     PilotLog(PLOG_ERROR, "can't stream '%s': %s", Name.c_str(), Error.c_str());
+     Status = 500;
+     Code = "unreadable";
+     return nullptr;
+     }
+  // A recording that is still running gets a new stream if it has become longer:
+  std::string key = "recording " + Client + " " + std::to_string(reader->Frames()) + " " + Directory;
+  bool lost = false;
+  return Enter(key, Name, Client, [&](PilotConfig Config, const CodecReport &Codecs) {
+    Config.segmentSeconds = RECORDING_SEGMENT;
+    Config.windowSeconds = RECORDING_WINDOW;
+    return std::make_shared<Session>(NewId(), key, Name, Config, Codecs, nullptr, std::move(reader));
+    }, Status, Code, Error, lost);
+}
+
+std::shared_ptr<Session> SessionManager::Enter(const std::string &Key, const std::string &Name, const std::string &Client, Creator Create, int &Status, std::string &Code, std::string &Error, bool &Lost)
+{
   std::shared_ptr<const CodecReport> codecs = Codecs();
   if (!codecs->Usable()) {
      Status = 501;
@@ -689,11 +974,11 @@ std::shared_ptr<Session> SessionManager::TryOpen(const std::string &Channel, con
       std::string reason;
       for (auto it = sessions.begin(); it != sessions.end(); ) {
           Session &s = *it->second;
-          if (s.key == key && !s.Dead(reason)) {
+          if (s.key == Key && !s.Dead(reason)) {
              session = it->second;
              ++it;
              }
-          else if (s.key == key || (s.clients.erase(Client) && s.clients.empty())) {
+          else if (s.key == Key || (s.clients.erase(Client) && s.clients.empty())) {
              closing.push_back(it->second);
              it = sessions.erase(it);
              }
@@ -705,7 +990,7 @@ std::shared_ptr<Session> SessionManager::TryOpen(const std::string &Channel, con
          auto oldest = std::max_element(sessions.begin(), sessions.end(), [](const std::pair<const std::string, std::shared_ptr<Session>> &a, const std::pair<const std::string, std::shared_ptr<Session>> &b) {
            return a.second->IdleSeconds() < b.second->IdleSeconds();
            });
-         if (oldest == sessions.end() || oldest->second->IdleSeconds() < c.segmentSeconds * 2 + 4) {
+         if (oldest == sessions.end() || oldest->second->IdleSeconds() < (oldest->second->IsRecording() ? RECORDING_IDLE : c.segmentSeconds * 2 + 4)) {
             Status = 503;
             Code = "too_many_streams";
             Error = "the maximum number of simultaneous streams has been reached";
@@ -721,15 +1006,14 @@ std::shared_ptr<Session> SessionManager::TryOpen(const std::string &Channel, con
     }
     CloseAll(closing);
     if (!session) {
-       std::unique_ptr<StreamSource> source = factory.Create(key, c.priority);
-       session = std::make_shared<Session>(NewId(), key, name, c, *codecs, std::move(source));
+       session = Create(c, *codecs);
        if (!session->Start(Error)) {
-          PilotLog(PLOG_ERROR, "can't stream '%s': %s", name.c_str(), Error.c_str());
+          PilotLog(PLOG_ERROR, "can't stream '%s': %s", Name.c_str(), Error.c_str());
           Status = 503;
           Code = "no_tuner";
           return nullptr;
           }
-       PilotLog(PLOG_INFO, "started streaming '%s'", name.c_str());
+       PilotLog(PLOG_INFO, "started streaming '%s'", Name.c_str());
        session->clients.insert(Client);
        std::unique_lock<std::mutex> lock(mutex);
        if (shutdown) { // while tuning
@@ -743,10 +1027,10 @@ std::shared_ptr<Session> SessionManager::TryOpen(const std::string &Channel, con
        sessions[session->id] = session;
        }
   }
-  if (!session->WaitReady(12 + START_SEGMENTS * session->SegmentSeconds(), SCRAMBLED_TIMEOUT, Error)) {
-     PilotLog(PLOG_ERROR, "can't stream '%s': %s", name.c_str(), Error.c_str());
+  if (!session->WaitReady((session->IsRecording() ? 25 : 12) + START_SEGMENTS * session->SegmentSeconds(), SCRAMBLED_TIMEOUT, Error)) {
+     PilotLog(PLOG_ERROR, "can't stream '%s': %s", Name.c_str(), Error.c_str());
      Status = 504;
-     Code = "no_signal";
+     Code = session->IsRecording() ? "unplayable" : "no_signal";
      Lost = session->Lost();
      {
        std::lock_guard<std::mutex> lock(mutex);
@@ -799,7 +1083,10 @@ void SessionManager::Reap(void)
         std::vector<std::shared_ptr<Session>> closing;
         for (auto it = sessions.begin(); it != sessions.end(); ) {
             std::string reason;
-            if (it->second->Dead(reason) || (it->second->IdleSeconds() > config.idleSeconds && (reason = "not in use any more", true))) {
+            bool recording = it->second->IsRecording();
+            if (recording && it->second->IdleSeconds() > RECORDING_IDLE && it->second->Suspend())
+               PilotLog(PLOG_INFO, "suspended streaming '%s'", it->second->name.c_str());
+            if (it->second->Dead(reason) || (it->second->IdleSeconds() > (recording ? RECORDING_MAX_IDLE : config.idleSeconds) && (reason = "not in use any more", true))) {
                PilotLog(PLOG_INFO, "stopped streaming '%s': %s", it->second->name.c_str(), reason.c_str());
                closing.push_back(it->second);
                it = sessions.erase(it);
