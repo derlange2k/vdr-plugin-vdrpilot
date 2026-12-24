@@ -1,0 +1,45 @@
+VDR Plugin 'vdrpilot' Revision History
+--------------------------------------
+
+2026-12-23: Version 0.1.0
+
+- Initial revision.
+
+2026-12-23: Version 0.1.1
+
+- Fixed all encoders and the playlists failing if the locale uses a decimal comma.
+- /status now shows why an encoder doesn't work.
+
+2026-12-24: Version 0.1.2
+
+- Now sharing the tuner if live TV or a recording already uses the same transponder.
+- The state of all tuners is shown if none is available.
+
+2026-12-24: Version 0.1.3
+
+- Fixed compiling with VDR versions before 2.8.
+
+2026-12-24: Version 0.1.4
+
+- Waiting up to 40 seconds for encrypted channels, instead of 15.
+- Trying again if reception is interrupted while a stream is being started.
+
+2026-12-24: Version 0.1.5
+
+- Fixed encrypted channels only working at the second attempt: the stream is now
+  started again as soon as VDR has received the channel's CA descriptors.
+
+2026-12-24: Version 0.2.0
+
+- New address /grab.jpg: a picture of the current channel, which doesn't need an
+  output device.
+- The menus are shown in these pictures if there is no output device, or only the
+  dummydevice plugin (new setup option "Osd").
+
+2026-12-24: Version 0.3.0
+
+- New addresses below /api for channels, programme guide, timers, recordings, keys
+  and switching channels, so that the app doesn't need SVDRP any more. Access is
+  limited to the addresses in svdrphosts.conf or vdrpilothosts.conf.
+- /grab.jpg now returns the output device's picture if there is one.
+- The full path of vdrpilothosts.conf is logged when VDR starts.

@@ -1,0 +1,182 @@
+This is a "plugin" for the Video Disk Recorder (VDR).
+
+Description:   Live-TV (adaptiver HLS-Stream), Fernbedienung, Programm, Timer und
+               Aufnahmen für die iOS-App "VDR Pilot"
+License:       GNU General Public License, Version 2 oder neuer (siehe COPYING)
+Voraussetzung: VDR 2.4 oder neuer, FFmpeg 4.4 oder neuer, C++14-Compiler
+               (gebaut und getestet mit den Headern von VDR 2.8.4 und FFmpeg 7.1)
+
+Was das Plugin macht
+--------------------
+
+  Tuner -> TS -> Decoder -> Deinterlacer -> 1 bis 5 Qualitätsstufen H.264 -> HLS
+                         -> je Tonspur AAC Stereo                          -> HLS
+
+Das Format ist HLS (HTTP Live Streaming) mit H.264 und AAC. Das ist das
+Format, das AVPlayer auf iPhone, iPad und Apple TV direkt abspielt, inklusive
+AirPlay und Bild-in-Bild. Der Stream ist adaptiv: Das Gerät wechselt je nach
+Netz selbst zwischen den Stufen. Alle Stufen haben dieselbe Zeitachse und
+beginnen jedes Segment mit einem Keyframe, daher ist der Wechsel nahtlos.
+
+Segmente liegen nur im Arbeitsspeicher, es wird nichts auf Platte geschrieben.
+Mehrere Geräte auf demselben Kanal teilen sich Tuner und Encoder.
+
+Codec-Prüfung
+-------------
+
+Beim Start wird jeder Encoder mit einigen Testbildern wirklich ausprobiert, da
+er in FFmpeg enthalten sein kann, obwohl Hardware, Treiber oder Rechte fehlen.
+Reihenfolge: h264_vaapi, h264_nvenc, h264_qsv, libx264, libopenh264.
+Der erste funktionierende wird verwendet. Das Ergebnis steht im Syslog und hier:
+
+  http://<vdr>:3080/status       oder       svdrpsend PLUG vdrpilot STAT
+
+Installation (Debian/Ubuntu)
+----------------------------
+
+  apt install vdr-dev g++ make pkg-config gettext libavformat-dev \
+      libavcodec-dev libavfilter-dev libswresample-dev libavutil-dev
+
+  make
+  make install
+  Danach VDR mit "-P vdrpilot" starten.
+
+Für VAAPI (Intel/AMD) braucht der Server einen Treiber (Intel:
+intel-media-va-driver, AMD: mesa-va-drivers), und der Benutzer, unter dem VDR
+läuft, Zugriff auf /dev/dri/renderD128:
+
+  usermod -aG render vdr
+  vainfo                         (muss VAProfileH264High mit EncSlice zeigen)
+
+Eine bestimmte Karte wählt man mit -P "vdrpilot --device=/dev/dri/renderD129".
+
+Zugriff
+-------
+
+Es gibt keine Anmeldung und keine Verschlüsselung. Ohne weitere Einstellung
+gilt:
+
+  Live-TV und Bild (/live, /grab.jpg)   Adressen aus privaten Netzen
+  Steuerung (/api)                      Adressen aus VDRs svdrphosts.conf
+
+Wer das ändern will, legt vdrpilothosts.conf (Format wie svdrphosts.conf) in das
+Verzeichnis plugins/vdrpilot im VDR-Konfigurationsverzeichnis, bei Debian/Ubuntu
+also /var/lib/vdr/plugins/vdrpilot; eine Vorlage liegt bei. Diese Datei gilt dann
+allein und für alles. Sie wird nur beim Start von VDR gelesen; das Syslog nennt
+dabei ihren vollständigen Pfad.
+Den Port nicht ins Internet freigeben, sondern unterwegs ein VPN verwenden: Wer
+Zugriff hat, kann umschalten und Aufnahmen löschen. Webseiten im Browser können
+nichts verändern, solche Anfragen lehnt das Plugin ab.
+
+Einstellungen (Menü Einstellungen/Plugins/vdrpilot)
+---------------------------------------------------
+
+  Anzahl Qualitätsstufen   automatisch: 4 mit Hardware-, 3 mit Software-Encoder
+  Maximale Bildhöhe        automatisch: 1080 bzw. 720
+  Bilder pro Sekunde       automatisch: 50 bzw. 25 (50 gilt für die oberste
+                           Stufe und alle ab 720 Zeilen, sonst 25)
+  Segmentlänge             1 s: schnelles Umschalten. 2 s und mehr: robuster bei
+                           schlechtem Netz, aber längere Startzeit
+  Priorität                -1 stört weder Aufnahmen noch das Live-Bild am
+                           Fernseher. Meldet die App bei nur einem Tuner "no
+                           free tuner", 1 einstellen (setup.conf:
+                           vdrpilot.Priority = 1); dann kann der
+                           Stream dem Fernseher den Tuner wegnehmen.
+
+Stufen: 1080p 6000, 720p 3500, 576p 2000, 432p 1100, 360p 600 kbit/s. Stufen
+über der Auflösung des Senders entfallen.
+
+HTTP-Schnittstelle
+------------------
+
+  /live/<Kanal>/index.m3u8   Kanalnummer oder Kanal-ID (S19.2E-1-1019-10301).
+                             Antwortet erst, wenn der Stream abspielbar ist,
+                             bei verschlüsselten Sendern nach bis zu 40 s.
+  /grab.jpg                  Bild des Senders, auf den VDR gerade eingestellt ist,
+                             mit Menü (siehe unten). Optional: ?width=1280
+                             &height=720&quality=80&channel=<Kanal>
+  /stop                      beendet den Stream dieses Geräts sofort
+  /status                    Codecs und laufende Streams als JSON
+
+/live und /stop nehmen optional ?client=<beliebige feste ID>. Startet ein
+Client einen anderen Kanal, wird sein bisheriger Tuner frei. Ohne ID zählt die
+IP-Adresse. Ohne Abruf endet ein Stream nach 20 Sekunden von selbst.
+
+Fehler kommen als {"error":"...","message":"..."}:
+
+  404 unknown_channel, session_ended    501 no_encoder
+  503 no_tuner, too_many_streams        504 no_signal (auch: verschlüsselt)
+  503 no_picture (Radiosender)          404 no_channel (VDR ohne Sender)
+  403 access_denied (siehe Zugriff)
+
+Steuerung
+---------
+
+Die App braucht damit kein SVDRP mehr; VDR kann mit --port=0 gestartet werden,
+sofern nichts anderes SVDRP nutzt. Antworten sind JSON in UTF-8, Zeiten Sekunden
+seit 1970. Felder ohne Wert und mit "false" fehlen. {} heißt: erledigt.
+
+  GET    /api/info                      Versionen, Name, aktueller Sender
+  GET    /api/channels                  Kanalliste
+  GET    /api/epg/now                   laufende Sendung aller Kanäle
+  GET    /api/epg/<Kanal>               laufende und kommende Sendungen
+  GET    /api/timers                    Timer (Wochentags-Timer: "repeating")
+  POST   /api/timers?channel=&start=&stop=&title=
+  DELETE /api/timers/<id>
+  GET    /api/recordings                Aufnahmen ("name" mit ~ für Ordner)
+  GET    /api/recordings/<id>           zusätzlich Sender und Beschreibung
+  DELETE /api/recordings/<id>
+  POST   /api/recordings/<id>/play      optional ?from=begin
+  POST   /api/key/<Taste>               wie bei SVDRP HITK, z. B. Up oder Volume+
+  POST   /api/channel/<Kanal>           schaltet um
+
+Beispiel: curl -X POST http://<vdr>:3080/api/key/Menu
+
+Nach einem Neustart vergibt VDR neue ids. DELETE und play nehmen daher optional
+?start=<Startzeit> und lehnen ab (409 changed), wenn sie nicht zur id passt.
+
+Weitere Fehler: 400 bad_timer, 404 unknown_key, unknown_timer, unknown_recording,
+409 in_use_timer, in_use_replay, in_use, 503 cant_switch, keys_disabled.
+
+Bilder ohne Ausgabegerät
+------------------------
+
+/grab.jpg liefert das Bild des Ausgabegeräts (wie der SVDRP-Befehl GRAB), samt
+Menüs und laufender Wiedergabe. Gibt es keines, oder ist ein Kanal angegeben,
+empfängt das Plugin den Sender selbst. Es dekodiert dann nur die
+Schlüsselbilder, das Bild ist also bis zu etwa zwei Sekunden alt. Der Tuner wird
+mit niedrigster Priorität belegt und 20 Sekunden nach dem letzten Abruf frei.
+
+Hat VDR kein Ausgabegerät (oder nur das Plugin dummydevice), übernimmt vdrpilot
+auch die Menüs und blendet sie in das Bild ein. Einstellung in der setup.conf:
+
+  vdrpilot.Osd = 0    automatisch (Voreinstellung)
+  vdrpilot.Osd = 1    nie
+  vdrpilot.Osd = 2    immer; am Fernseher erscheinen dann keine Menüs mehr
+
+Ganz ohne Ausgabegerät kann VDR nur Sender einstellen, die das primäre Gerät
+selbst empfängt. Mit dem Plugin dummydevice als primärem Gerät gehen alle.
+
+Verwendung in der App
+---------------------
+
+  let url = URL(string: "http://\(host):3080/live/\(channelID)/index.m3u8?client=\(deviceID)")!
+  let player = AVPlayer(url: url)
+  player.play()
+
+Die App muss HTTP im lokalen Netz erlauben (Info.plist):
+
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+
+Meldet AVPlayer nach längerer Pause einen Fehler (404 session_ended), einfach
+die Adresse oben neu laden.
+
+Test ohne VDR
+-------------
+
+  make pilot-test
+  ./pilot-test aufnahme.ts       danach http://127.0.0.1:3080/live/1/index.m3u8
+
+Nicht enthalten: Untertitel, Teletext, Dolby-Mehrkanalton (wird zu Stereo),
+Aufnahmen auf dem iPhone abspielen, IPv6.

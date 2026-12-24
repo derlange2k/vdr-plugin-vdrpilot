@@ -1,0 +1,45 @@
+/*
+ * vdrapi.h: Channels, programme guide, timers, recordings and remote control
+ *
+ * See the README file for copyright information and how to reach the author.
+ */
+
+#ifndef __VDRPILOT_VDRAPI_H
+#define __VDRPILOT_VDRAPI_H
+
+#include <chrono>
+#include <functional>
+#include <mutex>
+#include <stdint.h>
+#include "api.h"
+
+class cVdrApi : public Api {
+public:
+  typedef std::function<bool(uint32_t Address)> AccessCheck;
+private:
+  const char *version;
+  AccessCheck allowed;
+  std::mutex mutex; // only one change at a time, like with SVDRP
+  std::mutex grabMutex;
+  std::chrono::steady_clock::time_point grabFailed;
+  ApiReply Info(void);
+  ApiReply Channels(void);
+  ApiReply PresentEvents(void);
+  ApiReply Schedule(const std::string &Channel);
+  ApiReply Timers(void);
+  ApiReply Recordings(void);
+  ApiReply Recording(int Id);
+  ApiReply PressKey(const std::string &Key);
+  ApiReply SwitchChannel(const std::string &Channel);
+  ApiReply NewTimer(const ApiRequest &Request);
+  ApiReply DeleteTimer(int Id, const ApiRequest &Request);
+  ApiReply DeleteRecording(int Id, const ApiRequest &Request);
+  ApiReply Play(int Id, const ApiRequest &Request);
+public:
+  cVdrApi(const char *Version, AccessCheck Allowed);
+  virtual bool Allowed(uint32_t Address) override { return allowed(Address); }
+  virtual ApiReply Handle(const ApiRequest &Request) override;
+  virtual std::string Grab(int Width, int Height, int Quality) override;
+  };
+
+#endif //__VDRPILOT_VDRAPI_H

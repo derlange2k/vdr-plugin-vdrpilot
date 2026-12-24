@@ -1,0 +1,477 @@
+/*
+ * vdrapi.c: Channels, programme guide, timers, recordings and remote control
+ *
+ * See the README file for copyright information and how to reach the author.
+ *
+ * The changes follow VDR's SVDRP commands CHAN, DELR, DELT, HITK, NEWT and PLAY,
+ * which are also executed outside of VDR's main thread.
+ */
+
+#include "vdrapi.h"
+#include <vdr/channels.h>
+#include <vdr/device.h>
+#include <vdr/epg.h>
+#include <vdr/menu.h>
+#include <vdr/player.h>
+#include <vdr/recording.h>
+#include <vdr/remote.h>
+#include <vdr/sources.h>
+#include <vdr/timers.h>
+#include "osd.h"
+#include "session.h"
+#include <stdlib.h>
+#include <time.h>
+
+#define API_VERSION 1           // increase this if old apps can't handle the replies any more
+#define GRAB_RETRY  30          // seconds to wait after the output device had no picture
+#define MAX_TIMER   (24 * 3600) // seconds
+
+// --- JSON ------------------------------------------------------------------
+
+// Texts from VDR, which may use another character set, and from broadcasters,
+// which may contain anything. A single wrong byte would make the reply unusable.
+static std::string Text(const char *s)
+{
+  if (!s)
+     return "\"\"";
+  if (cCharSetConv::SystemCharacterTable()) {
+     cCharSetConv Conv(NULL, "UTF-8");
+     return JsonString(ValidUtf8(Conv.Convert(s)));
+     }
+  return JsonString(ValidUtf8(s));
+}
+
+static std::string FromUtf8(const std::string &s)
+{
+  if (cCharSetConv::SystemCharacterTable()) {
+     cCharSetConv Conv("UTF-8", cCharSetConv::SystemCharacterTable());
+     return Conv.Convert(s.c_str());
+     }
+  return s;
+}
+
+// An object with only those members that have a value.
+class cJson {
+private:
+  std::string s;
+  cJson &Raw(const char *Name, const std::string &Value)
+  {
+    s += (s.empty() ? "\"" : ",\"") + std::string(Name) + "\":" + Value;
+    return *this;
+  }
+public:
+  cJson &Add(const char *Name, const char *Value) { return Value && *Value ? Raw(Name, Text(Value)) : *this; }
+  cJson &Add(const char *Name, long long Value) { return Raw(Name, std::to_string(Value)); }
+  cJson &Flag(const char *Name, bool Value) { return Value ? Raw(Name, "true") : *this; }
+  cJson &Object(const char *Name, const std::string &Value) { return Raw(Name, Value); }
+  std::string Get(void) const { return "{" + s + "}"; }
+  };
+
+static void AddTo(std::string &List, const std::string &Item)
+{
+  if (!List.empty())
+     List += ",\n";
+  List += Item;
+}
+
+static ApiReply Reply(const std::string &Body)
+{
+  ApiReply r;
+  r.body = Body + "\n";
+  return r;
+}
+
+static ApiReply ListReply(const char *Name, const std::string &List)
+{
+  return Reply("{\"" + std::string(Name) + "\":[" + List + "]}");
+}
+
+static std::string ChannelJson(const cChannel *Channel)
+{
+  return cJson().Add("number", Channel->Number())
+                .Add("id", *Channel->GetChannelID().ToString())
+                .Add("name", Channel->Name())
+                .Add("shortName", Channel->ShortName())
+                .Add("provider", Channel->Provider())
+                .Add("source", *cSource::ToString(Channel->Source()))
+                .Flag("radio", !Channel->Vpid())
+                .Flag("encrypted", Channel->Ca() >= CA_ENCRYPTED_MIN)
+                .Get();
+}
+
+static std::string EventJson(const cEvent *Event)
+{
+  return cJson().Add("id", Event->EventID())
+                .Add("start", Event->StartTime())
+                .Add("duration", Event->Duration())
+                .Add("title", Event->Title())
+                .Add("shortText", Event->ShortText())
+                .Add("description", Event->Description())
+                .Get();
+}
+
+// --- Helpers ---------------------------------------------------------------
+
+static const cChannel *FindChannel(const cChannels *Channels, const std::string &Channel)
+{
+  const cChannel *c = isnumber(Channel.c_str()) ? Channels->GetByNumber(atoi(Channel.c_str())) : Channels->GetByChannelID(tChannelID::FromString(Channel.c_str()));
+  return c && !c->GroupSep() ? c : NULL;
+}
+
+static ApiReply UnknownChannel(void)
+{
+  return ApiReply::Error(404, "unknown_channel", "there is no such channel");
+}
+
+// The numbers of timers and recordings change when VDR is restarted. An app that
+// has an old list must not delete something else, so it also sends the start time.
+static bool SameStart(const ApiRequest &Request, time_t Start)
+{
+  const std::string &s = Request.Arg("start");
+  return s.empty() || strtoll(s.c_str(), NULL, 10) == (long long)Start;
+}
+
+static ApiReply Changed(void)
+{
+  return ApiReply::Error(409, "changed", "the list has changed, load it again");
+}
+
+static time_t TimerStart(const cTimer *Timer)
+{
+  return cTimer::SetTime(Timer->Day(), cTimer::TimeToInt(Timer->Start()));
+}
+
+// --- cVdrApi ---------------------------------------------------------------
+
+cVdrApi::cVdrApi(const char *Version, AccessCheck Allowed)
+:version(Version)
+,allowed(Allowed)
+{
+}
+
+ApiReply cVdrApi::Handle(const ApiRequest &Request)
+{
+  const std::vector<std::string> &p = Request.path;
+  const std::string What = p.empty() ? "" : p[0];
+  const bool Get = Request.method == "GET";
+  const bool Post = Request.method == "POST";
+  const bool Delete = Request.method == "DELETE";
+  const int Id = p.size() > 1 && isnumber(p[1].c_str()) ? atoi(p[1].c_str()) : 0;
+  if (Get) {
+     if (p.size() == 1 && What == "info")
+        return Info();
+     if (p.size() == 1 && What == "channels")
+        return Channels();
+     if (p.size() == 2 && What == "epg")
+        return p[1] == "now" ? PresentEvents() : Schedule(p[1]);
+     if (p.size() == 1 && What == "timers")
+        return Timers();
+     if (p.size() == 1 && What == "recordings")
+        return Recordings();
+     if (p.size() == 2 && What == "recordings")
+        return Recording(Id);
+     }
+  else {
+     std::lock_guard<std::mutex> lock(mutex);
+     if (Post && p.size() == 2 && What == "key")
+        return PressKey(p[1]);
+     if (Post && p.size() == 2 && What == "channel")
+        return SwitchChannel(p[1]);
+     if (Post && p.size() == 1 && What == "timers")
+        return NewTimer(Request);
+     if (Delete && p.size() == 2 && What == "timers")
+        return DeleteTimer(Id, Request);
+     if (Delete && p.size() == 2 && What == "recordings")
+        return DeleteRecording(Id, Request);
+     if (Post && p.size() == 3 && What == "recordings" && p[2] == "play")
+        return Play(Id, Request);
+     }
+  return ApiReply::Error(404, "not_found", "there is nothing at this address");
+}
+
+ApiReply cVdrApi::Info(void)
+{
+  cJson j;
+  j.Add("api", API_VERSION).Add("plugin", version).Add("vdr", VDRVERSION).Add("name", Setup.SVDRPHostName);
+  LOCK_CHANNELS_READ;
+  if (const cChannel *Channel = Channels->GetByNumber(cDevice::CurrentChannel()))
+     j.Object("channel", ChannelJson(Channel));
+  return Reply(j.Get());
+}
+
+ApiReply cVdrApi::Channels(void)
+{
+  std::string List;
+  LOCK_CHANNELS_READ;
+  for (const cChannel *Channel = Channels->First(); Channel; Channel = Channels->Next(Channel)) {
+      if (!Channel->GroupSep())
+         AddTo(List, ChannelJson(Channel));
+      }
+  return ListReply("channels", List);
+}
+
+ApiReply cVdrApi::PresentEvents(void)
+{
+  std::string List;
+  LOCK_SCHEDULES_READ;
+  for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
+      if (const cEvent *Event = Schedule->GetPresentEvent())
+         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event)).Get());
+      }
+  return ListReply("events", List);
+}
+
+ApiReply cVdrApi::Schedule(const std::string &Channel)
+{
+  std::string List;
+  time_t Now = time(NULL);
+  LOCK_CHANNELS_READ;
+  const cChannel *c = FindChannel(Channels, Channel);
+  if (!c)
+     return UnknownChannel();
+  LOCK_SCHEDULES_READ;
+  if (const cSchedule *Schedule = Schedules->GetSchedule(c)) {
+     for (const cEvent *Event = Schedule->Events()->First(); Event; Event = Schedule->Events()->Next(Event)) {
+         if (Event->EndTime() > Now)
+            AddTo(List, EventJson(Event));
+         }
+     }
+  return ListReply("events", List);
+}
+
+ApiReply cVdrApi::Timers(void)
+{
+  std::string List;
+  LOCK_TIMERS_READ;
+  LOCK_CHANNELS_READ;
+  (void)Channels; // protects Timer->Channel()
+  for (const cTimer *Timer = Timers->First(); Timer; Timer = Timers->Next(Timer)) {
+      if (Timer->Remote() || !Timer->Channel())
+         continue;
+      cJson j;
+      j.Add("id", Timer->Id()).Add("channel", *Timer->Channel()->GetChannelID().ToString()).Add("title", Timer->File());
+      j.Flag("active", Timer->HasFlags(tfActive)).Flag("recording", Timer->Recording());
+      if (Timer->IsSingleEvent()) {
+         time_t Start = TimerStart(Timer);
+         time_t Stop = cTimer::SetTime(Timer->Day(), cTimer::TimeToInt(Timer->Stop()));
+         if (Stop <= Start)
+            Stop = cTimer::SetTime(cTimer::IncDay(Timer->Day(), 1), cTimer::TimeToInt(Timer->Stop()));
+         j.Add("start", Start).Add("stop", Stop);
+         }
+      else
+         j.Flag("repeating", true);
+      AddTo(List, j.Get());
+      }
+  return ListReply("timers", List);
+}
+
+static cJson RecordingJson(const cRecording *Recording)
+{
+  cJson j;
+  j.Add("id", Recording->Id()).Add("name", Recording->Name()).Add("start", Recording->Start());
+  int Length = Recording->LengthInSeconds();
+  if (Length >= 0)
+     j.Add("duration", Length);
+  j.Flag("new", Recording->IsNew());
+#if VDRVERSNUM >= 20600
+  j.Flag("errors", Recording->Info()->Errors() > 0);
+#endif
+  return j;
+}
+
+ApiReply cVdrApi::Recordings(void)
+{
+  std::string List;
+  LOCK_RECORDINGS_READ;
+  for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording))
+      AddTo(List, RecordingJson(Recording).Get());
+  return ListReply("recordings", List);
+}
+
+static ApiReply UnknownRecording(void)
+{
+  return ApiReply::Error(404, "unknown_recording", "there is no such recording");
+}
+
+ApiReply cVdrApi::Recording(int Id)
+{
+  LOCK_RECORDINGS_READ;
+  const cRecording *Recording = Recordings->GetById(Id);
+  if (!Recording)
+     return UnknownRecording();
+  const cRecordingInfo *Info = Recording->Info();
+  return Reply(RecordingJson(Recording).Add("channelName", Info->ChannelName())
+                                       .Add("title", Info->Title())
+                                       .Add("shortText", Info->ShortText())
+                                       .Add("description", Info->Description())
+                                       .Get());
+}
+
+ApiReply cVdrApi::PressKey(const std::string &Key)
+{
+  if (!cRemote::Enabled())
+     return ApiReply::Error(503, "keys_disabled", "VDR doesn't accept keys at the moment");
+  eKeys k = cKey::FromString(Key.c_str());
+  if (k == kNone)
+     return ApiReply::Error(404, "unknown_key", "there is no such key");
+  if (!cRemote::Put(k))
+     return ApiReply::Error(503, "too_many_keys", "VDR has not yet handled the previous keys");
+  return ApiReply();
+}
+
+ApiReply cVdrApi::SwitchChannel(const std::string &Channel)
+{
+  LOCK_CHANNELS_READ;
+  const cChannel *c = FindChannel(Channels, Channel);
+  if (!c)
+     return UnknownChannel();
+  if (!cDevice::PrimaryDevice()->SwitchChannel(c, true))
+     return ApiReply::Error(503, "cant_switch", "VDR can't switch to this channel");
+  return Reply(ChannelJson(c));
+}
+
+ApiReply cVdrApi::NewTimer(const ApiRequest &Request)
+{
+  time_t Start = strtoll(Request.Arg("start").c_str(), NULL, 10);
+  time_t Stop = strtoll(Request.Arg("stop").c_str(), NULL, 10);
+  std::string Title = FromUtf8(Request.Arg("title"));
+  for (char &c : Title) {
+      if (c == ':')
+         c = '|'; // see cTimer::Parse()
+      else if ((unsigned char)c < ' ')
+         c = ' ';
+      }
+  if (Start <= 0 || Stop <= Start || Stop - Start >= MAX_TIMER || Title.find_first_not_of(' ') == std::string::npos)
+     return ApiReply::Error(400, "bad_timer", "channel, start, stop and title are required");
+  std::string ChannelID;
+  {
+    LOCK_CHANNELS_READ;
+    const cChannel *c = FindChannel(Channels, Request.Arg("channel"));
+    if (!c)
+       return UnknownChannel();
+    ChannelID = *c->GetChannelID().ToString();
+  }
+  struct tm t1, t2;
+  localtime_r(&Start, &t1);
+  localtime_r(&Stop, &t2);
+  // The same priority and lifetime as before with SVDRP:
+  cString Definition = cString::sprintf("%d:%s:%04d-%02d-%02d:%02d%02d:%02d%02d:50:99:%s:", tfActive, ChannelID.c_str(),
+                                        t1.tm_year + 1900, t1.tm_mon + 1, t1.tm_mday, t1.tm_hour, t1.tm_min, t2.tm_hour, t2.tm_min, Title.c_str());
+  std::unique_ptr<cTimer> Timer(new cTimer);
+  if (!Timer->Parse(Definition))
+     return ApiReply::Error(400, "bad_timer", "VDR doesn't accept this timer");
+  LOCK_TIMERS_WRITE;
+  // The app repeats its request if the connection was lost:
+  if (cTimer *t = Timers->GetTimer(Timer.get())) {
+     if (t->IsSingleEvent()) {
+        t->SetFlags(tfActive);
+        return Reply(cJson().Add("id", t->Id()).Get());
+        }
+     }
+  Timer->ClrFlags(tfRecording);
+  cTimer *t = Timer.release();
+  Timers->Add(t);
+  isyslog("vdrpilot: %s added timer %s", Request.address.c_str(), *t->ToDescr());
+  return Reply(cJson().Add("id", t->Id()).Get());
+}
+
+ApiReply cVdrApi::DeleteTimer(int Id, const ApiRequest &Request)
+{
+  LOCK_TIMERS_WRITE;
+  Timers->SetExplicitModify();
+  cTimer *Timer = Timers->GetById(Id);
+  if (!Timer)
+     return ApiReply::Error(404, "unknown_timer", "there is no such timer");
+  if (!SameStart(Request, TimerStart(Timer)))
+     return Changed();
+  if (Timer->Recording()) {
+#if VDRVERSNUM >= 20800
+     cRecordControls::Stop(Timer);
+#else
+     Timer->Skip();
+     cRecordControls::Process(Timers, time(NULL));
+#endif
+     }
+#if VDRVERSNUM >= 20600
+  Timer->TriggerRespawn();
+#endif
+  isyslog("vdrpilot: %s deleted timer %s", Request.address.c_str(), *Timer->ToDescr());
+  Timers->Del(Timer);
+  Timers->SetModified();
+  return ApiReply();
+}
+
+ApiReply cVdrApi::DeleteRecording(int Id, const ApiRequest &Request)
+{
+  LOCK_RECORDINGS_WRITE;
+  Recordings->SetExplicitModify();
+  cRecording *Recording = Recordings->GetById(Id);
+  if (!Recording)
+     return UnknownRecording();
+  if (!SameStart(Request, Recording->Start()))
+     return Changed();
+  if (int Use = Recording->IsInUse()) {
+     if (Use & ruTimer)
+        return ApiReply::Error(409, "in_use_timer", "the recording is still running");
+     if (Use & ruReplay)
+        return ApiReply::Error(409, "in_use_replay", "the recording is being replayed");
+     return ApiReply::Error(409, "in_use", "the recording is being edited, copied or moved");
+     }
+  cString FileName = Recording->FileName();
+  if (!Recording->Delete())
+     return ApiReply::Error(500, "cant_delete", "VDR can't delete the recording");
+#if VDRVERSNUM >= 20800
+  LOCK_DELETEDRECORDINGS_WRITE;
+  Recordings->Del(Recording, false);
+  DeletedRecordings->Add(Recording);
+#else
+  Recordings->DelByName(FileName);
+#endif
+  Recordings->SetModified();
+  isyslog("vdrpilot: %s deleted recording %s", Request.address.c_str(), *FileName);
+  return ApiReply();
+}
+
+ApiReply cVdrApi::Play(int Id, const ApiRequest &Request)
+{
+  cString FileName;
+  bool IsPesRecording = false;
+  {
+    LOCK_RECORDINGS_READ; // must not be held during the call to cControl::Shutdown()
+    const cRecording *Recording = Recordings->GetById(Id);
+    if (!Recording)
+       return UnknownRecording();
+    if (!SameStart(Request, Recording->Start()))
+       return Changed();
+    FileName = Recording->FileName();
+    IsPesRecording = Recording->IsPesRecording();
+  }
+  cReplayControl::SetRecording(NULL);
+  cControl::Shutdown();
+  if (Request.Arg("from") == "begin")
+     cResumeFile(FileName, IsPesRecording).Delete();
+  cReplayControl::SetRecording(FileName);
+  cControl::Launch(new cReplayControl);
+  cControl::Attach();
+  return ApiReply();
+}
+
+std::string cVdrApi::Grab(int Width, int Height, int Quality)
+{
+  if (PilotOsdActive())
+     return ""; // there is no output device
+  std::lock_guard<std::mutex> lock(grabMutex);
+  auto Now = std::chrono::steady_clock::now();
+  if (grabFailed != std::chrono::steady_clock::time_point() && Now - grabFailed < std::chrono::seconds(GRAB_RETRY))
+     return "";
+  cDevice *Device = cDevice::PrimaryDevice();
+  int Size = 0;
+  bool Scale = Width > 0 && Height > 0;
+  uchar *Image = Device ? Device->GrabImage(Size, true, constrain(Quality, 1, 100), Scale ? Width : -1, Scale ? Height : -1) : NULL;
+  std::string s;
+  if (Image && Size > 2 && Image[0] == 0xFF && Image[1] == 0xD8)
+     s.assign((const char *)Image, Size);
+  free(Image);
+  grabFailed = s.empty() ? Now : std::chrono::steady_clock::time_point();
+  return s;
+}
