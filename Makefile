@@ -64,7 +64,7 @@ DEFINES += -DPLUGIN_NAME_I18N='"$(PLUGIN)"'
 
 ### The object files (add further files here):
 
-COREOBJS = audio.o hls.o http.o log.o picture.o recording.o session.o video.o
+COREOBJS = audio.o format.o hls.o http.o log.o picture.o recording.o session.o video.o
 OBJS = $(PLUGIN).o osd.o vdrapi.o vdrsource.o $(COREOBJS)
 
 ### The main target:

@@ -13,6 +13,10 @@
 #include <stdint.h>
 #include <time.h>
 #include "api.h"
+#include "format.h"
+
+class cJson;
+class cRecording;
 
 class cVdrApi : public Api {
 public:
@@ -23,6 +27,8 @@ private:
   std::mutex mutex; // only one change at a time, like with SVDRP
   std::mutex grabMutex;
   std::chrono::steady_clock::time_point grabFailed;
+  FormatCache formats;
+  bool AddFormat(cJson &Json, const cRecording *Recording);
   ApiReply Info(void);
   ApiReply Channels(void);
   ApiReply PresentEvents(void);

@@ -297,13 +297,34 @@ static cJson RecordingJson(const cRecording *Recording)
   return j;
 }
 
+// Returns false if the picture size isn't known yet.
+bool cVdrApi::AddFormat(cJson &Json, const cRecording *Recording)
+{
+  PictureSize Size;
+  bool Known = true;
+#if VDRVERSNUM >= 20606
+  Size.width = Recording->Info()->FrameWidth(); // 0 for recordings made by older versions
+  Size.height = Recording->Info()->FrameHeight();
+#endif
+  if ((Size.width <= 0 || Size.height <= 0) && !Recording->IsPesRecording())
+     Known = formats.Get(Recording->FileName(), Size);
+  if (Size.width > 0 && Size.height > 0)
+     Json.Add("width", Size.width).Add("height", Size.height);
+  return Known;
+}
+
 ApiReply cVdrApi::Recordings(void)
 {
   std::string List;
+  bool Complete = true;
   LOCK_RECORDINGS_READ;
-  for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording))
-      AddTo(List, RecordingJson(Recording).Get());
-  return ListReply("recordings", List);
+  for (const cRecording *Recording = Recordings->First(); Recording; Recording = Recordings->Next(Recording)) {
+      cJson j = RecordingJson(Recording);
+      Complete &= AddFormat(j, Recording);
+      AddTo(List, j.Get());
+      }
+  // As long as "scanning" is set, more picture sizes will be available soon.
+  return Reply(cJson().Object("recordings", "[" + List + "]").Flag("scanning", !Complete).Get());
 }
 
 static ApiReply UnknownRecording(void)
@@ -318,11 +339,13 @@ ApiReply cVdrApi::Recording(int Id)
   if (!Recording)
      return UnknownRecording();
   const cRecordingInfo *Info = Recording->Info();
-  return Reply(RecordingJson(Recording).Add("channelName", Info->ChannelName())
-                                       .Add("title", Info->Title())
-                                       .Add("shortText", Info->ShortText())
-                                       .Add("description", Info->Description())
-                                       .Get());
+  cJson j = RecordingJson(Recording);
+  AddFormat(j, Recording);
+  return Reply(j.Add("channelName", Info->ChannelName())
+                .Add("title", Info->Title())
+                .Add("shortText", Info->ShortText())
+                .Add("description", Info->Description())
+                .Get());
 }
 
 ApiReply cVdrApi::PressKey(const std::string &Key)

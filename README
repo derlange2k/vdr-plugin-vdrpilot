@@ -153,6 +153,10 @@ done.
 
 Example: curl -X POST http://<vdr>:3080/api/key/Menu
 
+Recordings have a "width" and "height" in pixels unless they are radio. Unless VDR
+knows the size, it is read once from each recording's first pictures, in the
+background. "scanning" is set in the list as long as some sizes are missing.
+
 VDR assigns new ids when it is restarted. DELETE and play therefore accept an
 optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
