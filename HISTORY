@@ -58,3 +58,8 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-25: Version 0.6.0
 
 - /api/recordings now returns the picture size (width and height) of recordings.
+
+2026-12-25: Version 0.7.0
+
+- New address /recording/<id>/picture.jpg: a random picture from the middle part of
+  a recording.

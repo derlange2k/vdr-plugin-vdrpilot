@@ -20,6 +20,9 @@ struct OsdImage {
 // Creates a JPEG picture. Both Frame and Osd may be NULL.
 bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Height, int Quality, std::string &Jpeg, std::string &Error);
 
+// Decodes a picture from a random position in the middle part of a recording.
+FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, std::string &Error);
+
 // Receives the current channel for as long as somebody asks for pictures. It
 // does so with the lowest priority, and only decodes the key frames.
 class PictureGrabber {

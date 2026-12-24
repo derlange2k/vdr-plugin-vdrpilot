@@ -40,10 +40,12 @@ private:
   std::mutex mutex;
   std::condition_variable finished;
   std::set<int> connections;
+  std::mutex pictureMutex; // only one picture of a recording at a time
   void Accept(void);
   void Serve(int Socket, uint32_t Ip, bool Allowed);
   Response Handle(const Request &Request);
   Response HandleApi(const Request &Request, const std::vector<std::string> &Path);
+  Response HandleRecording(const Request &Request, const std::vector<std::string> &Path);
   static Response Error(int Status, const std::string &Code, const std::string &Message);
 public:
   HttpServer(SessionManager &Manager, PictureGrabber &Grabber, AccessCheck Allowed, Api *Api = NULL);

@@ -101,6 +101,9 @@ HTTP interface
                               ?width=1280&height=720&quality=80&channel=<channel>
   /recording/<id>/index.m3u8  Recording with this id from /api/recordings (see
                               below). Optional: ?start=<start time>
+  /recording/<id>/picture.jpg A random picture from the middle part of this
+                              recording, avoiding black ones. Optional:
+                              ?width=1280&height=720&quality=80&start=<start time>
   /stop                       Stops this device's stream immediately
   /status                     Codecs and running streams as JSON
 
@@ -114,6 +117,7 @@ Errors are returned as {"error":"...","message":"..."}:
   404 unknown_channel, session_ended    501 no_encoder
   503 no_tuner, too_many_streams        504 no_signal (also: encrypted)
   503 no_picture (radio channel)        404 no_channel (VDR without a channel)
+  404 no_picture (radio recording)
   403 access_denied (see Access)        500 unreadable (recording's index)
   504 unplayable (recording)            501 old_format (VDR before 1.7)
 

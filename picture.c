@@ -7,7 +7,9 @@
 #include "picture.h"
 #include <math.h>
 #include <stdio.h>
+#include <random>
 #include <utility>
+#include "recording.h"
 
 #define IDLE_SECONDS     20 // the tuner is released if nobody has asked for a picture for this long
 #define FRAME_SECONDS    15 // a picture older than this isn't shown any more
@@ -16,6 +18,10 @@
 #define WAIT_WITH_OSD     1 // ...and if there is a menu to be shown anyway
 #define RETRY_SECONDS     3
 #define PICTURE_PRIORITY -50 // give way to recordings, live TV and our own streams
+
+#define RANDOM_TRIES 4               // to find a picture that isn't black
+#define MIN_BRIGHTNESS 32            // average, black is 16
+#define MAX_BYTES (16 * 1024 * 1024) // a key frame should have been found by then
 
 // --- Rendering -------------------------------------------------------------
 
@@ -215,6 +221,147 @@ bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Hei
   return true;
 }
 
+// --- Decoding key frames ---------------------------------------------------
+
+static CodecPtr OpenDecoder(const AVCodecParameters *Parameters, std::string &Error)
+{
+  const AVCodec *codec = avcodec_find_decoder(Parameters->codec_id);
+  if (!codec) {
+     Error = std::string("this FFmpeg has no decoder for ") + avcodec_get_name(Parameters->codec_id);
+     return CodecPtr();
+     }
+  CodecPtr decoder(avcodec_alloc_context3(codec));
+  avcodec_parameters_to_context(decoder.get(), Parameters);
+  decoder->thread_count = 1; // more would only delay the picture
+  decoder->flags |= AV_CODEC_FLAG_OUTPUT_CORRUPT;
+  decoder->log_level_offset = AV_LOG_DEBUG - AV_LOG_ERROR;
+  if (avcodec_open2(decoder.get(), codec, NULL) < 0) {
+     Error = "can't start the video decoder";
+     return CodecPtr();
+     }
+  return decoder;
+}
+
+// To be called after the packets of a key frame have been sent. Resets the decoder.
+static FramePtr FinishKeyFrame(AVCodecContext *Decoder)
+{
+  avcodec_send_packet(Decoder, NULL);
+  FramePtr best;
+  for (;;) {
+      FramePtr f(av_frame_alloc());
+      if (avcodec_receive_frame(Decoder, f.get()) < 0)
+         break;
+      if (!best || (best->pict_type != AV_PICTURE_TYPE_I && f->pict_type == AV_PICTURE_TYPE_I))
+         best = std::move(f);
+      }
+  avcodec_flush_buffers(Decoder);
+  return best;
+}
+
+// --- Recordings ------------------------------------------------------------
+
+struct ReadLimit {
+  RecordingReader *reader;
+  int64_t bytes;
+};
+
+static int ReadRecording(void *Opaque, uint8_t *Buf, int Size)
+{
+  ReadLimit *l = (ReadLimit *)Opaque;
+  int n = l->bytes > 0 ? l->reader->Read(Buf, Size) : 0;
+  l->bytes -= n;
+  return n > 0 ? n : AVERROR_EOF;
+}
+
+// Returns the first key frame at the reader's position.
+static FramePtr NextKeyFrame(RecordingReader &Reader, std::string &Error)
+{
+  const int size = 188 * 64;
+  ReadLimit limit = { &Reader, MAX_BYTES };
+  AVIOContext *io = avio_alloc_context((uint8_t *)av_malloc(size), size, 0, &limit, ReadRecording, NULL, NULL);
+  AVFormatContext *input = avformat_alloc_context();
+  input->pb = io;
+  input->flags |= AVFMT_FLAG_CUSTOM_IO;
+#if LIBAVFORMAT_VERSION_MAJOR >= 59
+  const AVInputFormat *format = av_find_input_format("mpegts");
+#else
+  AVInputFormat *format = av_find_input_format("mpegts");
+#endif
+  FramePtr frame;
+  Error = "there is no picture in this recording";
+  if (avformat_open_input(&input, NULL, format, NULL) >= 0) {
+     CodecPtr decoder;
+     int stream = -1;
+     int sent = 0;
+     PacketPtr packet(av_packet_alloc());
+     // The packet after the key frame may contain the second field of the picture.
+     for ( ; sent < 2 && av_read_frame(input, packet.get()) >= 0; av_packet_unref(packet.get())) {
+         const AVCodecParameters *par = input->streams[packet->stream_index]->codecpar;
+         if (par->codec_type != AVMEDIA_TYPE_VIDEO || par->codec_id == AV_CODEC_ID_NONE || (stream >= 0 && stream != packet->stream_index))
+            continue;
+         if (!sent && !(packet->flags & AV_PKT_FLAG_KEY))
+            continue;
+         if (!decoder) {
+            stream = packet->stream_index;
+            decoder = OpenDecoder(par, Error);
+            if (!decoder)
+               break;
+            }
+         avcodec_send_packet(decoder.get(), packet.get());
+         sent++;
+         }
+     if (sent)
+        frame = FinishKeyFrame(decoder.get());
+     avformat_close_input(&input);
+     }
+  av_freep(&io->buffer);
+  avio_context_free(&io);
+  return frame;
+}
+
+// Average brightness from 0 to 255 of a sample of the pixels.
+static int Brightness(const AVFrame *Frame)
+{
+  const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(Frame->format));
+  if (!d || d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_HWACCEL) || d->comp[0].plane != 0)
+     return 255; // unknown, so take it
+  const int step = d->comp[0].step, bits = d->comp[0].depth;
+  int64_t sum = 0, n = 0;
+  for (int y = 0; y < Frame->height; y += 8) {
+      const uint8_t *row = Frame->data[0] + y * Frame->linesize[0] + d->comp[0].offset;
+      for (int x = 0; x < Frame->width; x += 8, n++)
+          sum += bits > 8 ? ((row[x * step] | row[x * step + 1] << 8) >> d->comp[0].shift) >> (bits - 8) : row[x * step];
+      }
+  return n ? int(sum / n) : 0;
+}
+
+FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, std::string &Error)
+{
+  RecordingReader reader(Directory, FramesPerSecond);
+  FramePtr best;
+  if (!reader.Load(Error))
+     return best;
+  std::mt19937 generator{ std::random_device()() };
+  std::uniform_real_distribution<double> position(0.3, 0.7);
+  int brightness = -1;
+  std::string e;
+  for (int i = 0; i < RANDOM_TRIES && brightness < MIN_BRIGHTNESS; i++) {
+      if (reader.Seek(int64_t(reader.Length() * position(generator))) < 0) {
+         e = "can't read the recording";
+         continue;
+         }
+      FramePtr f = NextKeyFrame(reader, e);
+      int b = f ? Brightness(f.get()) : -1;
+      if (b > brightness) {
+         brightness = b;
+         best = std::move(f);
+         }
+      }
+  if (!best)
+     Error = e;
+  return best;
+}
+
 // --- PictureGrabber --------------------------------------------------------
 
 PictureGrabber::PictureGrabber(SourceFactory &Factory, OsdCallback Osd)
@@ -320,19 +467,11 @@ void PictureGrabber::Decode(void)
          if (s->codecpar->codec_type != AVMEDIA_TYPE_VIDEO || s->codecpar->codec_id == AV_CODEC_ID_NONE || (stream >= 0 && stream != packet->stream_index))
             continue;
          if (!decoder) {
-            const AVCodec *codec = avcodec_find_decoder(s->codecpar->codec_id);
-            if (!codec) {
-               Fail("no_decoder", std::string("this FFmpeg has no decoder for ") + avcodec_get_name(s->codecpar->codec_id));
-               break;
-               }
+            std::string e;
             stream = packet->stream_index;
-            decoder.reset(avcodec_alloc_context3(codec));
-            avcodec_parameters_to_context(decoder.get(), s->codecpar);
-            decoder->thread_count = 1; // more would only delay the picture
-            decoder->flags |= AV_CODEC_FLAG_OUTPUT_CORRUPT;
-            decoder->log_level_offset = AV_LOG_DEBUG - AV_LOG_ERROR;
-            if (avcodec_open2(decoder.get(), codec, NULL) < 0) {
-               Fail("no_decoder", "can't start the video decoder");
+            decoder = OpenDecoder(s->codecpar, e);
+            if (!decoder) {
+               Fail("no_decoder", e);
                break;
                }
             }
@@ -345,17 +484,7 @@ void PictureGrabber::Decode(void)
          avcodec_send_packet(decoder.get(), packet.get());
          if (--pending)
             continue;
-         avcodec_send_packet(decoder.get(), NULL);
-         FramePtr best;
-         for (;;) {
-             FramePtr f(av_frame_alloc());
-             if (avcodec_receive_frame(decoder.get(), f.get()) < 0)
-                break;
-             if (!best || (best->pict_type != AV_PICTURE_TYPE_I && f->pict_type == AV_PICTURE_TYPE_I))
-                best = std::move(f);
-             }
-         avcodec_flush_buffers(decoder.get());
-         if (best) {
+         if (FramePtr best = FinishKeyFrame(decoder.get())) {
             std::lock_guard<std::mutex> lock(mutex);
             frameKey = key;
             frame = std::move(best);

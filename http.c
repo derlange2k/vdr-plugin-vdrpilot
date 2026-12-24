@@ -300,9 +300,44 @@ HttpServer::Response HttpServer::HandleApi(const Request &Request, const std::ve
   return r;
 }
 
+static const char *PlaylistType = "application/vnd.apple.mpegurl";
+
+HttpServer::Response HttpServer::HandleRecording(const Request &Request, const std::vector<std::string> &Path)
+{
+  if (!api->Allowed(Request.ip))
+     return Error(403, "access_denied", "this address is not allowed by svdrphosts.conf or vdrpilothosts.conf");
+  ApiRequest request;
+  for (auto &a : Arguments(Request.query))
+      request.args[a.first] = a.second;
+  RecordingFiles files;
+  ApiReply reply = api->FindRecording(atoi(Path[1].c_str()), request, files);
+  if (!reply.error.empty())
+     return Error(reply.status, reply.error, reply.message);
+  Response r;
+  std::string message;
+  if (Path[2] == "picture.jpg") {
+     std::lock_guard<std::mutex> lock(pictureMutex);
+     FramePtr frame = RecordingPicture(files.directory, files.framesPerSecond, message);
+     if (!frame)
+        return Error(404, "no_picture", message);
+     const std::string &quality = request.Arg("quality");
+     if (!RenderPicture(frame.get(), NULL, atoi(request.Arg("width").c_str()), atoi(request.Arg("height").c_str()), quality.empty() ? 80 : atoi(quality.c_str()), r.body, message))
+        return Error(501, "no_encoder", message);
+     r.type = "image/jpeg";
+     return r;
+     }
+  int status = 500;
+  std::string code;
+  std::shared_ptr<Session> session = manager.OpenRecording(files.directory, files.name, files.framesPerSecond, Request.client, status, code, message);
+  if (!session)
+     return Error(status, code, message);
+  r.type = PlaylistType;
+  r.body = session->MasterPlaylist("../../s/" + session->id + "/");
+  return r;
+}
+
 HttpServer::Response HttpServer::Handle(const Request &Request)
 {
-  static const char *PlaylistType = "application/vnd.apple.mpegurl";
   std::vector<std::string> path = Split(Request.path, '/');
   if (!path.empty() && path[0] == "api" && api)
      return HandleApi(Request, path);
@@ -353,25 +388,8 @@ HttpServer::Response HttpServer::Handle(const Request &Request)
      r.body = session->MasterPlaylist("../../s/" + session->id + "/");
      return r;
      }
-  if (path.size() == 3 && path[0] == "recording" && path[2] == "index.m3u8" && api) {
-     if (!api->Allowed(Request.ip))
-        return Error(403, "access_denied", "this address is not allowed by svdrphosts.conf or vdrpilothosts.conf");
-     ApiRequest request;
-     for (auto &a : Arguments(Request.query))
-         request.args[a.first] = a.second;
-     RecordingFiles files;
-     ApiReply reply = api->FindRecording(atoi(path[1].c_str()), request, files);
-     if (!reply.error.empty())
-        return Error(reply.status, reply.error, reply.message);
-     int status = 500;
-     std::string code, message;
-     std::shared_ptr<Session> session = manager.OpenRecording(files.directory, files.name, files.framesPerSecond, Request.client, status, code, message);
-     if (!session)
-        return Error(status, code, message);
-     r.type = PlaylistType;
-     r.body = session->MasterPlaylist("../../s/" + session->id + "/");
-     return r;
-     }
+  if (path.size() == 3 && path[0] == "recording" && (path[2] == "index.m3u8" || path[2] == "picture.jpg") && api)
+     return HandleRecording(Request, path);
   if (path.size() >= 3 && path[0] == "s") {
      std::shared_ptr<Session> session = manager.Find(path[1]);
      if (!session)
