@@ -43,3 +43,7 @@ VDR Plugin 'vdrpilot' Revision History
   limited to the addresses in svdrphosts.conf or vdrpilothosts.conf.
 - /grab.jpg now returns the output device's picture if there is one.
 - The full path of vdrpilothosts.conf is logged when VDR starts.
+
+2026-12-24: Version 0.4.0
+
+- New address /api/epg/at/<time>: the programme of all channels at a given time.

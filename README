@@ -1,35 +1,35 @@
 This is a "plugin" for the Video Disk Recorder (VDR).
 
-Description:   Live-TV (adaptiver HLS-Stream), Fernbedienung, Programm, Timer und
-               Aufnahmen für die iOS-App "VDR Pilot"
-License:       GNU General Public License, Version 2 oder neuer (siehe COPYING)
-Voraussetzung: VDR 2.4 oder neuer, FFmpeg 4.4 oder neuer, C++14-Compiler
-               (gebaut und getestet mit den Headern von VDR 2.8.4 und FFmpeg 7.1)
+Description:   Live TV (adaptive HLS stream), remote control, programme guide,
+               timers and recordings for the iOS app "VDR Pilot"
+License:       GNU General Public License, version 2 or later (see COPYING)
+Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
+               (built and tested with the headers of VDR 2.8.4 and FFmpeg 7.1)
 
-Was das Plugin macht
+What the plugin does
 --------------------
 
-  Tuner -> TS -> Decoder -> Deinterlacer -> 1 bis 5 Qualitätsstufen H.264 -> HLS
-                         -> je Tonspur AAC Stereo                          -> HLS
+  Tuner -> TS -> decoder -> deinterlacer -> 1 to 5 quality levels H.264 -> HLS
+                         -> AAC stereo for each audio track               -> HLS
 
-Das Format ist HLS (HTTP Live Streaming) mit H.264 und AAC. Das ist das
-Format, das AVPlayer auf iPhone, iPad und Apple TV direkt abspielt, inklusive
-AirPlay und Bild-in-Bild. Der Stream ist adaptiv: Das Gerät wechselt je nach
-Netz selbst zwischen den Stufen. Alle Stufen haben dieselbe Zeitachse und
-beginnen jedes Segment mit einem Keyframe, daher ist der Wechsel nahtlos.
+The format is HLS (HTTP Live Streaming) with H.264 and AAC. This is what
+AVPlayer plays natively on iPhone, iPad and Apple TV, including AirPlay and
+Picture in Picture. The stream is adaptive: the device switches between the
+levels by itself, depending on the network. All levels share the same timeline
+and start every segment with a keyframe, so switching is seamless.
 
-Segmente liegen nur im Arbeitsspeicher, es wird nichts auf Platte geschrieben.
-Mehrere Geräte auf demselben Kanal teilen sich Tuner und Encoder.
+Segments are kept in memory only, nothing is written to disk. Several devices
+watching the same channel share the tuner and the encoder.
 
-Codec-Prüfung
--------------
+Codec check
+-----------
 
-Beim Start wird jeder Encoder mit einigen Testbildern wirklich ausprobiert, da
-er in FFmpeg enthalten sein kann, obwohl Hardware, Treiber oder Rechte fehlen.
-Reihenfolge: h264_vaapi, h264_nvenc, h264_qsv, libx264, libopenh264.
-Der erste funktionierende wird verwendet. Das Ergebnis steht im Syslog und hier:
+At startup every encoder is actually tried with a few test pictures, because
+FFmpeg may include it even though the hardware, driver or permissions are
+missing. Order: h264_vaapi, h264_nvenc, h264_qsv, libx264, libopenh264.
+The first one that works is used. The result is shown in the syslog and here:
 
-  http://<vdr>:3080/status       oder       svdrpsend PLUG vdrpilot STAT
+  http://<vdr>:3080/status       or       svdrpsend PLUG vdrpilot STAT
 
 Installation (Debian/Ubuntu)
 ----------------------------
@@ -39,144 +39,149 @@ Installation (Debian/Ubuntu)
 
   make
   make install
-  Danach VDR mit "-P vdrpilot" starten.
+  Then start VDR with "-P vdrpilot".
 
-Für VAAPI (Intel/AMD) braucht der Server einen Treiber (Intel:
-intel-media-va-driver, AMD: mesa-va-drivers), und der Benutzer, unter dem VDR
-läuft, Zugriff auf /dev/dri/renderD128:
+For VAAPI (Intel/AMD) the server needs a driver (Intel: intel-media-va-driver,
+AMD: mesa-va-drivers), and the user that runs VDR needs access to
+/dev/dri/renderD128:
 
   usermod -aG render vdr
-  vainfo                         (muss VAProfileH264High mit EncSlice zeigen)
+  vainfo                         (must list VAProfileH264High with EncSlice)
 
-Eine bestimmte Karte wählt man mit -P "vdrpilot --device=/dev/dri/renderD129".
+To select a certain card, use -P "vdrpilot --device=/dev/dri/renderD129".
 
-Zugriff
--------
+Access
+------
 
-Es gibt keine Anmeldung und keine Verschlüsselung. Ohne weitere Einstellung
-gilt:
+There is no login and no encryption. Without further configuration, access is
+granted to:
 
-  Live-TV und Bild (/live, /grab.jpg)   Adressen aus privaten Netzen
-  Steuerung (/api)                      Adressen aus VDRs svdrphosts.conf
+  Live TV and picture (/live, /grab.jpg)   addresses in private networks
+  Remote control (/api)                    addresses in VDR's svdrphosts.conf
 
-Wer das ändern will, legt vdrpilothosts.conf (Format wie svdrphosts.conf) in das
-Verzeichnis plugins/vdrpilot im VDR-Konfigurationsverzeichnis, bei Debian/Ubuntu
-also /var/lib/vdr/plugins/vdrpilot; eine Vorlage liegt bei. Diese Datei gilt dann
-allein und für alles. Sie wird nur beim Start von VDR gelesen; das Syslog nennt
-dabei ihren vollständigen Pfad.
-Den Port nicht ins Internet freigeben, sondern unterwegs ein VPN verwenden: Wer
-Zugriff hat, kann umschalten und Aufnahmen löschen. Webseiten im Browser können
-nichts verändern, solche Anfragen lehnt das Plugin ab.
+To change this, put a file vdrpilothosts.conf (same format as svdrphosts.conf)
+into the directory plugins/vdrpilot in VDR's configuration directory, which is
+/var/lib/vdr/plugins/vdrpilot on Debian/Ubuntu; a template is included. Then
+only this file counts, and it applies to everything. It is only read when VDR
+starts; its full path is written to the syslog at that time.
+Don't open the port to the Internet, use a VPN when away from home: whoever has
+access can switch channels and delete recordings. Web pages in a browser can't
+change anything, the plugin rejects such requests.
 
-Einstellungen (Menü Einstellungen/Plugins/vdrpilot)
----------------------------------------------------
+Settings (menu Setup/Plugins/vdrpilot)
+--------------------------------------
 
-  Anzahl Qualitätsstufen   automatisch: 4 mit Hardware-, 3 mit Software-Encoder
-  Maximale Bildhöhe        automatisch: 1080 bzw. 720
-  Bilder pro Sekunde       automatisch: 50 bzw. 25 (50 gilt für die oberste
-                           Stufe und alle ab 720 Zeilen, sonst 25)
-  Segmentlänge             1 s: schnelles Umschalten. 2 s und mehr: robuster bei
-                           schlechtem Netz, aber längere Startzeit
-  Priorität                -1 stört weder Aufnahmen noch das Live-Bild am
-                           Fernseher. Meldet die App bei nur einem Tuner "no
-                           free tuner", 1 einstellen (setup.conf:
-                           vdrpilot.Priority = 1); dann kann der
-                           Stream dem Fernseher den Tuner wegnehmen.
+  Number of quality levels  automatic: 4 with a hardware, 3 with a software
+                            encoder
+  Maximum picture height    automatic: 1080 or 720, respectively
+  Frames per second         automatic: 50 or 25, respectively (50 applies to the
+                            top level and all from 720 lines, otherwise 25)
+  Segment length            1 s: fast channel switching. 2 s and more: more
+                            robust on a bad network, but slower to start
+  Priority                  -1 disturbs neither recordings nor the live picture
+                            on the TV set. If there is only one tuner and the
+                            app reports "no free tuner", set this to 1
+                            (setup.conf: vdrpilot.Priority = 1); the stream may
+                            then take the tuner away from the TV set.
 
-Stufen: 1080p 6000, 720p 3500, 576p 2000, 432p 1100, 360p 600 kbit/s. Stufen
-über der Auflösung des Senders entfallen.
+Levels: 1080p 6000, 720p 3500, 576p 2000, 432p 1100, 360p 600 kbit/s. Levels
+above the channel's resolution are left out.
 
-HTTP-Schnittstelle
-------------------
+HTTP interface
+--------------
 
-  /live/<Kanal>/index.m3u8   Kanalnummer oder Kanal-ID (S19.2E-1-1019-10301).
-                             Antwortet erst, wenn der Stream abspielbar ist,
-                             bei verschlüsselten Sendern nach bis zu 40 s.
-  /grab.jpg                  Bild des Senders, auf den VDR gerade eingestellt ist,
-                             mit Menü (siehe unten). Optional: ?width=1280
-                             &height=720&quality=80&channel=<Kanal>
-  /stop                      beendet den Stream dieses Geräts sofort
-  /status                    Codecs und laufende Streams als JSON
+  /live/<channel>/index.m3u8  Channel number or channel ID
+                              (S19.2E-1-1019-10301). Replies only when the
+                              stream can be played, which may take up to 40 s
+                              for encrypted channels.
+  /grab.jpg                   Picture of the channel VDR is currently tuned to,
+                              including the menu (see below). Optional:
+                              ?width=1280&height=720&quality=80&channel=<channel>
+  /stop                       Stops this device's stream immediately
+  /status                     Codecs and running streams as JSON
 
-/live und /stop nehmen optional ?client=<beliebige feste ID>. Startet ein
-Client einen anderen Kanal, wird sein bisheriger Tuner frei. Ohne ID zählt die
-IP-Adresse. Ohne Abruf endet ein Stream nach 20 Sekunden von selbst.
+/live and /stop accept an optional ?client=<any constant ID>. If a client starts
+another channel, its previous tuner is released. Without an ID the IP address
+counts. A stream that is no longer requested ends by itself after 20 seconds.
 
-Fehler kommen als {"error":"...","message":"..."}:
+Errors are returned as {"error":"...","message":"..."}:
 
   404 unknown_channel, session_ended    501 no_encoder
-  503 no_tuner, too_many_streams        504 no_signal (auch: verschlüsselt)
-  503 no_picture (Radiosender)          404 no_channel (VDR ohne Sender)
-  403 access_denied (siehe Zugriff)
+  503 no_tuner, too_many_streams        504 no_signal (also: encrypted)
+  503 no_picture (radio channel)        404 no_channel (VDR without a channel)
+  403 access_denied (see Access)
 
-Steuerung
----------
+Remote control
+--------------
 
-Die App braucht damit kein SVDRP mehr; VDR kann mit --port=0 gestartet werden,
-sofern nichts anderes SVDRP nutzt. Antworten sind JSON in UTF-8, Zeiten Sekunden
-seit 1970. Felder ohne Wert und mit "false" fehlen. {} heißt: erledigt.
+With this the app doesn't need SVDRP any more; VDR can be started with --port=0
+unless something else uses SVDRP. Replies are JSON in UTF-8, times are seconds
+since 1970. Fields that have no value or are "false" are left out. {} means:
+done.
 
-  GET    /api/info                      Versionen, Name, aktueller Sender
-  GET    /api/channels                  Kanalliste
-  GET    /api/epg/now                   laufende Sendung aller Kanäle
-  GET    /api/epg/<Kanal>               laufende und kommende Sendungen
-  GET    /api/timers                    Timer (Wochentags-Timer: "repeating")
+  GET    /api/info                      Versions, name, current channel
+  GET    /api/channels                  Channel list
+  GET    /api/epg/now                   Present programme of all channels
+  GET    /api/epg/at/<time>             Programme of all channels at this time
+  GET    /api/epg/<channel>             Present and upcoming programmes
+  GET    /api/timers                    Timers (weekday timers: "repeating")
   POST   /api/timers?channel=&start=&stop=&title=
   DELETE /api/timers/<id>
-  GET    /api/recordings                Aufnahmen ("name" mit ~ für Ordner)
-  GET    /api/recordings/<id>           zusätzlich Sender und Beschreibung
+  GET    /api/recordings                Recordings ("name" with ~ for folders)
+  GET    /api/recordings/<id>           Also channel and description
   DELETE /api/recordings/<id>
-  POST   /api/recordings/<id>/play      optional ?from=begin
-  POST   /api/key/<Taste>               wie bei SVDRP HITK, z. B. Up oder Volume+
-  POST   /api/channel/<Kanal>           schaltet um
+  POST   /api/recordings/<id>/play      Optional ?from=begin
+  POST   /api/key/<key>                 Like SVDRP's HITK, e.g. Up or Volume+
+  POST   /api/channel/<channel>         Switches to this channel
 
-Beispiel: curl -X POST http://<vdr>:3080/api/key/Menu
+Example: curl -X POST http://<vdr>:3080/api/key/Menu
 
-Nach einem Neustart vergibt VDR neue ids. DELETE und play nehmen daher optional
-?start=<Startzeit> und lehnen ab (409 changed), wenn sie nicht zur id passt.
+VDR assigns new ids when it is restarted. DELETE and play therefore accept an
+optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
-Weitere Fehler: 400 bad_timer, 404 unknown_key, unknown_timer, unknown_recording,
-409 in_use_timer, in_use_replay, in_use, 503 cant_switch, keys_disabled.
+More errors: 400 bad_timer, bad_time, 404 unknown_key, unknown_timer,
+unknown_recording, 409 in_use_timer, in_use_replay, in_use, 503 cant_switch,
+keys_disabled.
 
-Bilder ohne Ausgabegerät
-------------------------
+Pictures without an output device
+---------------------------------
 
-/grab.jpg liefert das Bild des Ausgabegeräts (wie der SVDRP-Befehl GRAB), samt
-Menüs und laufender Wiedergabe. Gibt es keines, oder ist ein Kanal angegeben,
-empfängt das Plugin den Sender selbst. Es dekodiert dann nur die
-Schlüsselbilder, das Bild ist also bis zu etwa zwei Sekunden alt. Der Tuner wird
-mit niedrigster Priorität belegt und 20 Sekunden nach dem letzten Abruf frei.
+/grab.jpg returns the picture of the output device (like the SVDRP command
+GRAB), including menus and a running replay. If there is none, or if a channel is
+given, the plugin receives the channel itself. It then decodes keyframes only, so
+the picture may be up to about two seconds old. The tuner is used with the lowest
+priority and released 20 seconds after the last request.
 
-Hat VDR kein Ausgabegerät (oder nur das Plugin dummydevice), übernimmt vdrpilot
-auch die Menüs und blendet sie in das Bild ein. Einstellung in der setup.conf:
+If VDR has no output device (or only the plugin dummydevice), vdrpilot also takes
+over the menus and shows them in the picture. Setting in setup.conf:
 
-  vdrpilot.Osd = 0    automatisch (Voreinstellung)
-  vdrpilot.Osd = 1    nie
-  vdrpilot.Osd = 2    immer; am Fernseher erscheinen dann keine Menüs mehr
+  vdrpilot.Osd = 0    automatic (default)
+  vdrpilot.Osd = 1    never
+  vdrpilot.Osd = 2    always; menus are then no longer shown on the TV set
 
-Ganz ohne Ausgabegerät kann VDR nur Sender einstellen, die das primäre Gerät
-selbst empfängt. Mit dem Plugin dummydevice als primärem Gerät gehen alle.
+Without any output device VDR can only switch to channels that the primary device
+receives itself. With the plugin dummydevice as primary device all of them work.
 
-Verwendung in der App
----------------------
+Use in the app
+--------------
 
   let url = URL(string: "http://\(host):3080/live/\(channelID)/index.m3u8?client=\(deviceID)")!
   let player = AVPlayer(url: url)
   player.play()
 
-Die App muss HTTP im lokalen Netz erlauben (Info.plist):
+The app must allow HTTP in the local network (Info.plist):
 
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 
-Meldet AVPlayer nach längerer Pause einen Fehler (404 session_ended), einfach
-die Adresse oben neu laden.
+If AVPlayer reports an error after a long pause (404 session_ended), just load
+the address above again.
 
-Test ohne VDR
--------------
+Test without VDR
+----------------
 
   make pilot-test
-  ./pilot-test aufnahme.ts       danach http://127.0.0.1:3080/live/1/index.m3u8
+  ./pilot-test recording.ts      then http://127.0.0.1:3080/live/1/index.m3u8
 
-Nicht enthalten: Untertitel, Teletext, Dolby-Mehrkanalton (wird zu Stereo),
-Aufnahmen auf dem iPhone abspielen, IPv6.
+Not included: subtitles, teletext, Dolby multichannel sound (converted to
+stereo), playing recordings on the iPhone, IPv6.

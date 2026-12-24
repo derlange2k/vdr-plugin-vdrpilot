@@ -164,6 +164,10 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
         return Channels();
      if (p.size() == 2 && What == "epg")
         return p[1] == "now" ? PresentEvents() : Schedule(p[1]);
+     if (p.size() == 3 && What == "epg" && p[1] == "at") {
+        time_t Time = strtoll(p[2].c_str(), NULL, 10);
+        return Time > 0 ? EventsAt(Time) : ApiReply::Error(400, "bad_time", "the time must be given in seconds since 1970");
+        }
      if (p.size() == 1 && What == "timers")
         return Timers();
      if (p.size() == 1 && What == "recordings")
@@ -216,6 +220,20 @@ ApiReply cVdrApi::PresentEvents(void)
   LOCK_SCHEDULES_READ;
   for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
       if (const cEvent *Event = Schedule->GetPresentEvent())
+         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event)).Get());
+      }
+  return ListReply("events", List);
+}
+
+// The programme that is on at the given time on every channel. Unlike the present
+// event this doesn't depend on the running status sent by the channel.
+ApiReply cVdrApi::EventsAt(time_t Time)
+{
+  std::string List;
+  LOCK_SCHEDULES_READ;
+  for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
+      const cEvent *Event = Schedule->GetEventAround(Time);
+      if (Event && Event->EndTime() > Time) // GetEventAround() also returns one that ends at this time
          AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event)).Get());
       }
   return ListReply("events", List);

@@ -11,6 +11,7 @@
 #include <functional>
 #include <mutex>
 #include <stdint.h>
+#include <time.h>
 #include "api.h"
 
 class cVdrApi : public Api {
@@ -25,6 +26,7 @@ private:
   ApiReply Info(void);
   ApiReply Channels(void);
   ApiReply PresentEvents(void);
+  ApiReply EventsAt(time_t Time);
   ApiReply Schedule(const std::string &Channel);
   ApiReply Timers(void);
   ApiReply Recordings(void);
