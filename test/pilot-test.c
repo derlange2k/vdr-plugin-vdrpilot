@@ -1,0 +1,153 @@
+/*
+ * pilot-test.c: Serves a TS file as if it were a live channel, without VDR
+ *
+ * See the README file for copyright information and how to reach the author.
+ *
+ * Usage: pilot-test [-p port] [-e encoder] [-f full frame rate 1|2] [-s segment seconds] [-x max sessions]
+ *                   [-c seconds] [-l count] [-m] file.ts...
+ * -c simulates a channel that is encrypted for the first seconds, -l lets the
+ * first streams lose their tuner after two seconds. -m shows a menu in the pictures
+ * from /grab.jpg, SIGUSR1 switches to the next channel.
+ * The files are available as channels 1, 2, ... and are repeated endlessly.
+ */
+
+#include <arpa/inet.h>
+#include <locale.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include "../http.h"
+
+static volatile sig_atomic_t Quit = 0;
+static int EncryptedSeconds = 0;
+static std::atomic<int> LoseCount{ 0 };
+static std::atomic<int> CurrentChannel{ 1 };
+static bool ShowMenu = false;
+
+// Feeds a file at the speed given by its PCR.
+class FileSource : public StreamSource {
+private:
+  std::string file;
+  std::thread thread;
+  std::atomic<bool> stop{ false };
+  bool lose = false;
+  Clock::time_point created = Clock::now();
+  void Feed(TsBuffer *Buffer)
+  {
+    uint8_t p[188];
+    while (!stop) {
+          FILE *f = fopen(file.c_str(), "rb");
+          if (!f)
+             return;
+          int64_t first = -1;
+          auto start = Clock::now();
+          while (!stop && fread(p, 1, sizeof(p), f) == sizeof(p)) {
+                if (p[3] & 0x20 && p[4] >= 7 && p[5] & 0x10) {
+                   int64_t pcr = (int64_t(p[6]) << 25) | (p[7] << 17) | (p[8] << 9) | (p[9] << 1) | (p[10] >> 7);
+                   if (first < 0)
+                      first = pcr;
+                   auto due = start + std::chrono::milliseconds((pcr - first) / 90);
+                   while (!stop && Clock::now() < due)
+                         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                   }
+                int pid = (p[1] & 0x1F) << 8 | p[2];
+                if (pid >= 0x100 && pid < 0x1000 && Clock::now() - created < std::chrono::seconds(EncryptedSeconds))
+                   p[3] |= 0x80;
+                Buffer->Put(p);
+                }
+          fclose(f);
+          }
+  }
+public:
+  explicit FileSource(const std::string &File) :file(File) { lose = LoseCount-- > 0; }
+  ~FileSource() { stop = true; if (thread.joinable()) thread.join(); }
+  bool Start(TsBuffer &Buffer, std::string &) override { thread = std::thread(&FileSource::Feed, this, &Buffer); return true; }
+  bool Alive(void) override { return !lose || Clock::now() - created < std::chrono::seconds(2); }
+};
+
+class FileFactory : public SourceFactory {
+public:
+  std::vector<std::string> files;
+  bool Resolve(const std::string &Channel, std::string &Key, std::string &Name) override
+  {
+    int n = atoi(Channel.c_str());
+    if (n < 1 || n > int(files.size()))
+       return false;
+    Key = std::to_string(n);
+    Name = files[n - 1];
+    return true;
+  }
+  std::string Current(void) override { return std::to_string(CurrentChannel.load()); }
+  std::unique_ptr<StreamSource> Create(const std::string &Key, int) override
+  {
+    return std::unique_ptr<StreamSource>(new FileSource(files[atoi(Key.c_str()) - 1]));
+  }
+};
+
+// A half transparent box with an opaque frame and a pattern of single pixels.
+static bool TestMenu(OsdImage &Osd)
+{
+  if (!ShowMenu)
+     return false;
+  Osd.screenWidth = 1920;
+  Osd.screenHeight = 1080;
+  Osd.left = 200;
+  Osd.top = 150;
+  Osd.width = 800;
+  Osd.height = 600;
+  Osd.argb.assign(Osd.width * Osd.height, 0x80000080);
+  for (int y = 0; y < Osd.height; y++) {
+      for (int x = 0; x < Osd.width; x++) {
+          if (x < 10 || y < 10 || x >= Osd.width - 10 || y >= Osd.height - 10)
+             Osd.argb[y * Osd.width + x] = 0xFFFFFFFF;
+          else if (y < 60)
+             Osd.argb[y * Osd.width + x] = 0xFFFF8000;
+          else if (y >= 300 && y < 400 && (x + y) & 1)
+             Osd.argb[y * Osd.width + x] = 0xFFFFFFFF;
+          }
+      }
+  return true;
+}
+
+int main(int argc, char *argv[])
+{
+  setlocale(LC_ALL, ""); // like VDR, this affects the decimal separator
+  PilotLogToStderr = true;
+  PilotConfig config;
+  FileFactory factory;
+  int c;
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:m")) != -1) {
+        switch (c) {
+          case 'p': config.port = atoi(optarg); break;
+          case 'e': config.encoder = optarg; break;
+          case 'f': config.fullFrameRate = atoi(optarg); break;
+          case 's': config.segmentSeconds = atoi(optarg); break;
+          case 'x': config.maxSessions = atoi(optarg); break;
+          case 'c': EncryptedSeconds = atoi(optarg); break;
+          case 'm': ShowMenu = true; break;
+          case 'l': LoseCount = atoi(optarg); break;
+          default: return 2;
+          }
+        }
+  factory.files.assign(argv + optind, argv + argc);
+  signal(SIGINT, [](int) { Quit = 1; });
+  static int NumFiles = int(factory.files.size());
+  signal(SIGUSR1, [](int) { CurrentChannel = CurrentChannel % NumFiles + 1; });
+  signal(SIGTERM, [](int) { Quit = 1; });
+  SessionManager manager(factory);
+  manager.SetConfig(config);
+  if (!manager.Codecs()->Usable())
+     return 1;
+  manager.Start();
+  PictureGrabber grabber(factory, TestMenu);
+  HttpServer server(manager, grabber, [](uint32_t Address) { return Address == htonl(INADDR_LOOPBACK); });
+  if (!server.Start(config.port))
+     return 1;
+  while (!Quit)
+        usleep(100000);
+  grabber.Stop();
+  manager.Stop();
+  server.Stop();
+  return 0;
+}
