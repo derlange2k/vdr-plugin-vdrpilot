@@ -1,5 +1,5 @@
 /*
- * format.h: The picture size of recordings
+ * format.h: The picture size and sound of recordings
  *
  * See the README file for copyright information and how to reach the author.
  */
@@ -15,21 +15,22 @@
 #include <string>
 #include <thread>
 
-struct PictureSize {
+struct RecordingFormat {
   int width = 0; // 0 if there is no picture, for instance in a radio recording
   int height = 0;
+  bool dolby = false; // there is a Dolby Digital (Plus) sound track
 };
 
-// Reads the size from the beginning of the recording. Returns false if there is
+// Reads the format from the beginning of the recording. Returns false if there is
 // neither a picture nor a complete list of streams (yet).
-bool ReadPictureSize(const std::string &Directory, PictureSize &Size);
+bool ReadFormat(const std::string &Directory, RecordingFormat &Format);
 
-// Reads the sizes in the background, because this may take a while for many
+// Reads the formats in the background, because this may take a while for many
 // recordings, and keeps them in a file.
 class FormatCache {
 private:
   struct Entry {
-    PictureSize size;
+    RecordingFormat format;
     bool waiting = true;
     bool failed = false;
     std::chrono::steady_clock::time_point time;
@@ -41,7 +42,7 @@ private:
   std::thread thread;
   bool stop = false;
   std::string fileName;
-  bool modified = false; // there are sizes that aren't in the file
+  bool modified = false; // there are formats that aren't in the file
   void Save(std::unique_lock<std::mutex> &Lock);
   void Action(void);
 public:
@@ -49,10 +50,10 @@ public:
   ~FormatCache();
   FormatCache(const FormatCache &) = delete;
   FormatCache &operator=(const FormatCache &) = delete;
-  // Reads the sizes found earlier and saves new ones to this file from now on.
+  // Reads the formats found earlier and saves new ones to this file from now on.
   void Load(const std::string &FileName);
-  // Returns false if the size is still to be read. Never waits for a disk.
-  bool Get(const std::string &Directory, PictureSize &Size);
+  // Returns false if the format is still to be read. Never waits for a disk.
+  bool Get(const std::string &Directory, RecordingFormat &Format);
 };
 
 #endif //__VDRPILOT_FORMAT_H

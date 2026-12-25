@@ -291,9 +291,10 @@ done.
 
 Example: curl -X POST http://<vdr>:3080/api/key/Menu
 
-Recordings have a "width" and "height" in pixels unless they are radio. Unless VDR
-knows the size, it is read once from each recording's first pictures, in the
-background, and kept in plugins/vdrpilot/formats in VDR's cache directory. "scanning" is set in the list as long as some sizes are missing.
+Recordings have a "width" and "height" in pixels unless they are radio, and "dolby"
+is set if there is a Dolby Digital sound track. This is read once from the beginning
+of each recording, in the background, and kept in plugins/vdrpilot/formats in VDR's
+cache directory. "scanning" is set in the list as long as some formats are missing.
 
 VDR assigns new ids when it is restarted. DELETE and play therefore accept an
 optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.

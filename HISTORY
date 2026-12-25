@@ -78,3 +78,8 @@ VDR Plugin 'vdrpilot' Revision History
 
 - New address /s/<stream>/index.m3u8: a running stream by its random id. With it,
   AirPlay also works through a reverse proxy with login (see README).
+
+2026-12-25: Version 0.9.0
+
+- /api/recordings now tells whether a recording has a Dolby Digital sound track
+  ("dolby"). All recordings are read once again for this in the background.

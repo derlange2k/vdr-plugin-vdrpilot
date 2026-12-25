@@ -1,5 +1,5 @@
 /*
- * format.c: The picture size of recordings
+ * format.c: The picture size and sound of recordings
  *
  * See the README file for copyright information and how to reach the author.
  */
@@ -17,11 +17,11 @@
 #define MAX_BYTES  (8 * 1024 * 1024) // the first picture should be complete by then
 #define MAX_RADIO  (512 * 1024)      // a video stream should have been announced by then
 #define RETRY_TIME 60                // seconds
-#define SAVE_COUNT 100               // save after this many new sizes at the latest
+#define SAVE_COUNT 100               // save after this many new formats at the latest
 
-bool ReadPictureSize(const std::string &Directory, PictureSize &Size)
+bool ReadFormat(const std::string &Directory, RecordingFormat &Format)
 {
-  Size = PictureSize();
+  Format = RecordingFormat();
 #if LIBAVFORMAT_VERSION_MAJOR >= 59
   const AVInputFormat *format = av_find_input_format("mpegts");
 #else
@@ -36,7 +36,7 @@ bool ReadPictureSize(const std::string &Directory, PictureSize &Size)
   PacketPtr packet(av_packet_alloc());
   int video = -1;
   bool audio = false;
-  while (Size.width <= 0 && avio_tell(input->pb) < (video < 0 && audio ? MAX_RADIO : MAX_BYTES) && av_read_frame(input, packet.get()) >= 0) {
+  while (Format.width <= 0 && avio_tell(input->pb) < (video < 0 && audio ? MAX_RADIO : MAX_BYTES) && av_read_frame(input, packet.get()) >= 0) {
         const AVCodecParameters *par = input->streams[packet->stream_index]->codecpar;
         if (par->codec_type == AVMEDIA_TYPE_AUDIO)
            audio = true;
@@ -55,15 +55,21 @@ bool ReadPictureSize(const std::string &Directory, PictureSize &Size)
            int size = 0;
            av_parser_parse2(parser, codec.get(), &data, &size, packet->data, packet->size, packet->pts, packet->dts, 0);
            // Some parsers only set the one or the other:
-           Size.width = parser->width > 0 ? parser->width : codec->width;
-           Size.height = parser->height > 0 ? parser->height : codec->height;
+           Format.width = parser->width > 0 ? parser->width : codec->width;
+           Format.height = parser->height > 0 ? parser->height : codec->height;
            }
         av_packet_unref(packet.get());
         }
+  // All streams have been announced before the first packet.
+  for (unsigned int i = 0; i < input->nb_streams; i++) {
+      AVCodecID id = input->streams[i]->codecpar->codec_id;
+      if (id == AV_CODEC_ID_AC3 || id == AV_CODEC_ID_EAC3)
+         Format.dolby = true;
+      }
   if (parser)
      av_parser_close(parser);
   avformat_close_input(&input);
-  return Size.width > 0 || (video < 0 && audio);
+  return Format.width > 0 || (video < 0 && audio);
 }
 
 FormatCache::~FormatCache()
@@ -77,7 +83,9 @@ FormatCache::~FormatCache()
      thread.join();
 }
 
-// Each line contains width, height and directory. Radio recordings have the size 0.
+// Each line contains width, height, 1 if there is Dolby sound or else 0, and directory.
+// Radio recordings have the size 0. Lines of older versions have no information about
+// the sound and are ignored, so these recordings are read again.
 void FormatCache::Load(const std::string &FileName)
 {
   std::lock_guard<std::mutex> lock(mutex);
@@ -88,11 +96,14 @@ void FormatCache::Load(const std::string &FileName)
         char *p;
         long width = strtol(line.c_str(), &p, 10);
         long height = strtol(p, &p, 10);
-        if (*p != ' ' || p[1] != '/' || width < 0 || height < 0 || width > 16384 || height > 16384)
+        char *sound = p;
+        long dolby = strtol(p, &p, 10);
+        if (p == sound || *p != ' ' || p[1] != '/' || width < 0 || height < 0 || width > 16384 || height > 16384 || dolby < 0 || dolby > 1)
            continue;
         Entry &e = entries[p + 1];
-        e.size.width = int(width);
-        e.size.height = int(height);
+        e.format.width = int(width);
+        e.format.height = int(height);
+        e.format.dolby = dolby;
         e.waiting = false;
         }
 }
@@ -102,17 +113,17 @@ void FormatCache::Save(std::unique_lock<std::mutex> &Lock)
   modified = false;
   if (fileName.empty())
      return;
-  std::map<std::string, PictureSize> sizes;
+  std::map<std::string, RecordingFormat> formats;
   for (auto &i : entries) {
       if (!i.second.waiting && !i.second.failed && i.first.find('\n') == std::string::npos)
-         sizes[i.first] = i.second.size;
+         formats[i.first] = i.second.format;
       }
   Lock.unlock();
   const std::string temp = fileName + ".new";
   std::ofstream f(temp, std::ios::trunc);
-  for (auto &i : sizes) {
+  for (auto &i : formats) {
       if (access(i.first.c_str(), F_OK) == 0 || errno != ENOENT) // forget deleted recordings
-         f << std::to_string(i.second.width) << ' ' << std::to_string(i.second.height) << ' ' << i.first << '\n';
+         f << std::to_string(i.second.width) << ' ' << std::to_string(i.second.height) << ' ' << (i.second.dolby ? 1 : 0) << ' ' << i.first << '\n';
       }
   f.close();
   if (!f || rename(temp.c_str(), fileName.c_str()) != 0) {
@@ -122,7 +133,7 @@ void FormatCache::Save(std::unique_lock<std::mutex> &Lock)
   Lock.lock();
 }
 
-bool FormatCache::Get(const std::string &Directory, PictureSize &Size)
+bool FormatCache::Get(const std::string &Directory, RecordingFormat &Format)
 {
   std::lock_guard<std::mutex> lock(mutex);
   auto i = entries.find(Directory);
@@ -137,7 +148,7 @@ bool FormatCache::Get(const std::string &Directory, PictureSize &Size)
         thread = std::thread(&FormatCache::Action, this);
      changed.notify_all();
      }
-  Size = e.size;
+  Format = e.format;
   return !e.waiting;
 }
 
@@ -156,11 +167,11 @@ void FormatCache::Action(void)
       std::string directory = queue.front();
       queue.pop_front();
       lock.unlock();
-      PictureSize size;
-      bool ok = ReadPictureSize(directory, size);
+      RecordingFormat format;
+      bool ok = ReadFormat(directory, format);
       lock.lock();
       Entry &e = entries[directory];
-      e.size = size;
+      e.format = format;
       e.failed = !ok;
       e.waiting = false;
       e.time = std::chrono::steady_clock::now();

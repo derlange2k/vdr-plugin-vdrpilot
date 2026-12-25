@@ -301,19 +301,20 @@ static cJson RecordingJson(const cRecording *Recording)
   return j;
 }
 
-// Returns false if the picture size isn't known yet.
+// Returns false if the format isn't known yet.
 bool cVdrApi::AddFormat(cJson &Json, const cRecording *Recording)
 {
-  PictureSize Size;
-  bool Known = true;
+  RecordingFormat Format;
+  bool Known = Recording->IsPesRecording() || formats.Get(Recording->FileName(), Format);
 #if VDRVERSNUM >= 20606
-  Size.width = Recording->Info()->FrameWidth(); // 0 for recordings made by older versions
-  Size.height = Recording->Info()->FrameHeight();
+  if (Recording->Info()->FrameWidth() > 0 && Recording->Info()->FrameHeight() > 0) { // 0 for recordings made by older versions
+     Format.width = Recording->Info()->FrameWidth();
+     Format.height = Recording->Info()->FrameHeight();
+     }
 #endif
-  if ((Size.width <= 0 || Size.height <= 0) && !Recording->IsPesRecording())
-     Known = formats.Get(Recording->FileName(), Size);
-  if (Size.width > 0 && Size.height > 0)
-     Json.Add("width", Size.width).Add("height", Size.height);
+  if (Format.width > 0 && Format.height > 0)
+     Json.Add("width", Format.width).Add("height", Format.height);
+  Json.Flag("dolby", Format.dolby);
   return Known;
 }
 
@@ -327,7 +328,7 @@ ApiReply cVdrApi::Recordings(void)
       Complete &= AddFormat(j, Recording);
       AddTo(List, j.Get());
       }
-  // As long as "scanning" is set, more picture sizes will be available soon.
+  // As long as "scanning" is set, more formats will be available soon.
   return Reply(cJson().Object("recordings", "[" + List + "]").Flag("scanning", !Complete).Get());
 }
 
