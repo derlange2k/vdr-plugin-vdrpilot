@@ -4,6 +4,7 @@
  * See the README file for copyright information and how to reach the author.
  *
  *   GET /live/<channel>/index.m3u8[?client=<id>]   starts a stream
+ *   GET /s/<session>/index.m3u8                    the running stream, see README
  *   GET /s/<session>/<rendition>.m3u8              playlist of one quality level or audio track
  *   GET /s/<session>/<rendition>/<n>.ts            media segment
  *   GET /grab.jpg[?width=&height=&quality=&channel=] picture of the current channel and menu
@@ -512,7 +513,7 @@ HttpServer::Response HttpServer::Handle(const Request &Request)
      session->Touch();
      if (path.size() == 3 && StripSuffix(path[2], ".m3u8")) {
         r.type = PlaylistType;
-        r.body = session->MediaPlaylist(path[2]);
+        r.body = path[2] == "index" ? session->MasterPlaylist("") : session->MediaPlaylist(path[2]);
         if (!r.body.empty())
            return r;
         }

@@ -880,11 +880,13 @@ static void CloseAll(const std::vector<std::shared_ptr<Session>> &Sessions)
       s->Close();
 }
 
+// Whoever knows the id can watch the stream, even without the login of a reverse
+// proxy (see README), so it must be impossible to guess.
 static std::string NewId(void)
 {
   std::random_device random;
-  char s[24];
-  snprintf(s, sizeof(s), "%08x%08x", unsigned(random()), unsigned(random()));
+  char s[40];
+  snprintf(s, sizeof(s), "%08x%08x%08x%08x", unsigned(random()), unsigned(random()), unsigned(random()), unsigned(random()));
   return s;
 }
 

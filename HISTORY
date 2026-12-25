@@ -73,3 +73,8 @@ VDR Plugin 'vdrpilot' Revision History
   DNS rebinding). New option --host to allow further names.
 - /api/epg/now and /api/epg/at/<time> no longer include descriptions.
 - The picture sizes of recordings are kept when VDR is restarted.
+
+2026-12-25: Version 0.8.0
+
+- New address /s/<stream>/index.m3u8: a running stream by its random id. With it,
+  AirPlay also works through a reverse proxy with login (see README).

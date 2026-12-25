@@ -97,6 +97,11 @@ if needed, the user and password.
   gets past the proxy has full access. If the proxy can be reached from the
   Internet, always use a login.
 - Encrypted channels may take more than 40 s to start, hence the longer timeouts.
+- AirPlay: the Apple TV or TV set loads the stream itself and doesn't know the login.
+  The addresses below /s/ are therefore excluded from it. They contain a random id
+  of 128 bits, which is only valid while the stream is running. Whoever knows it can
+  watch this stream, but nothing else. Without this exception everything except
+  AirPlay works.
 
 Creating the user "vdr" (package apache2-utils, also for nginx; asks for the
 password):
@@ -125,6 +130,12 @@ apache2, /etc/apache2/sites-available/vdrpilot.conf:
           AuthUserFile /etc/vdrpilot.htpasswd
           Require valid-user
       </Location>
+
+      # Running streams by their random id, for AirPlay. Must follow the block above
+      <Location "/s/">
+          AuthType None
+          Require all granted
+      </Location>
   </VirtualHost>
 
   a2enmod ssl proxy proxy_http auth_basic authn_file
@@ -147,6 +158,12 @@ nginx, /etc/nginx/sites-available/vdrpilot:
       location / {
           proxy_pass http://127.0.0.1:3080;
           proxy_read_timeout 120s;
+      }
+
+      # Running streams by their random id, for AirPlay
+      location /s/ {
+          auth_basic off;
+          proxy_pass http://127.0.0.1:3080;
       }
   }
 
@@ -190,6 +207,8 @@ HTTP interface
                               recording, avoiding black ones. Optional:
                               ?width=1280&height=720&quality=80&start=<start time>
                               Pictures have at most 1920x1080 pixels.
+  /s/<stream>/index.m3u8      A running stream by its random id, as found in the
+                              playlists above
   /stop                       Stops this device's stream immediately
   /status                     Codecs and running streams as JSON
 
