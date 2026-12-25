@@ -97,11 +97,8 @@ if needed, the user and password.
   gets past the proxy has full access. If the proxy can be reached from the
   Internet, always use a login.
 - Encrypted channels may take more than 40 s to start, hence the longer timeouts.
-- AirPlay: the Apple TV or TV set loads the stream itself and doesn't know the login.
-  The addresses below /s/ are therefore excluded from it. They contain a random id
-  of 128 bits, which is only valid while the stream is running. Whoever knows it can
-  watch this stream, but nothing else. Without this exception everything except
-  AirPlay works.
+- With a login, AirPlay needs the exception for /s/ in the examples below (see
+  "AirPlay"). Everything else works without it.
 
 Creating the user "vdr" (package apache2-utils, also for nginx; asks for the
 password):
@@ -171,6 +168,36 @@ nginx, /etc/nginx/sites-available/vdrpilot:
   nginx -t && systemctl reload nginx
 
 Test (asks for the password): curl -u vdr https://vdr.example.com/status
+
+AirPlay
+-------
+
+With AirPlay the iPhone only passes on the stream's address. The Apple TV or TV set
+then loads the stream itself, so it needs access of its own:
+
+- In the local network its IP address must be allowed in vdrpilothosts.conf, if there
+  is such a file. For recordings it must be allowed in svdrphosts.conf otherwise.
+- It doesn't use the iPhone's VPN. The address entered in the app must be reachable
+  from the network the Apple TV is in.
+- It doesn't know the login of a reverse proxy. The addresses below /s/ are therefore
+  excluded from the login, see the examples above. This needs version 0.8.0 of the
+  plugin and a version of the app that supports it.
+
+The addresses below /s/ contain a random id of 128 bits, which is only valid while the
+stream is running. Whoever knows it can watch this stream without a login, but nothing
+else: channels, recordings, timers and remote control remain protected. The id also
+appears in the web server's access log.
+
+Test of the exception, without a login:
+
+  curl -s -o /dev/null -w '%{http_code}\n' https://vdr.example.com/s/test/index.m3u8
+
+  404  correct: the request reaches the plugin, which doesn't know this stream
+  401  the exception isn't active. With apache2 it must follow the block with the
+       login and be in the same <VirtualHost>
+
+If the TV set only shows a black picture, look for "denied access" in VDR's syslog
+(address not allowed) and for 401 in the web server's access log (exception missing).
 
 Settings (menu Setup/Plugins/vdrpilot)
 --------------------------------------
@@ -308,6 +335,10 @@ The app must allow HTTP in the local network (Info.plist):
 
 If AVPlayer reports an error after a long pause (404 session_ended), just load
 the address above again.
+
+For AirPlay through a reverse proxy with login, first load the address above with the
+login. The playlist contains "../../s/<stream>/". Then give AVPlayer the address
+https://<host>/s/<stream>/index.m3u8, which works without the login.
 
 Test without VDR
 ----------------
