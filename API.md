@@ -1,0 +1,575 @@
+# vdrpilot HTTP API
+
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.10.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+
+- [Basics](#basics)
+- [Overview](#overview)
+- [Data types](#data-types)
+- [Information](#information)
+- [Channels](#channels)
+- [Programme guide](#programme-guide)
+- [Timers](#timers)
+- [Recordings](#recordings)
+- [Remote control](#remote-control)
+- [Streaming](#streaming)
+- [Pictures](#pictures)
+- [Server status](#server-status)
+- [Errors](#errors)
+- [Notes for developers](#notes-for-developers)
+
+## Basics
+
+| | |
+|---|---|
+| Base address | `http://<vdr>:3080` (the port can be changed in the plugin's setup) |
+| Protocol | HTTP/1.1 with keep-alive, IPv4 only, no HTTPS (use a reverse proxy for that) |
+| Parameters | Always in the address, never in a request body. Bodies are not read. |
+| Replies | JSON in UTF-8, unless stated otherwise |
+| Times | Seconds since 1970-01-01 00:00 UTC |
+| Durations | Seconds |
+
+**Missing fields.** A text without content and a flag that is `false` are left out of the replies under `/api`. A field that is documented as optional below may therefore be missing, which means "empty", "unknown" or `false`.
+
+**Success.** Requests that have nothing to return reply with `{}` and status 200.
+
+**Encoding.** Names and values must be percent-encoded, for example `Tom%20%26%20Jerry`. A `+` in a value is *not* turned into a space.
+
+**HEAD** is accepted wherever GET is.
+
+### Access
+
+There is no login. Access depends on the client's IP address:
+
+| Addresses | Without `vdrpilothosts.conf` | With `vdrpilothosts.conf` |
+|---|---|---|
+| `/live`, `/s`, `/grab.jpg`, `/stop`, `/status` | Private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`) and `127.0.0.0/8` | Addresses in this file |
+| `/api`, `/recording` | Addresses in VDR's `svdrphosts.conf` that are also in one of the networks above | Addresses in this file |
+
+Two more checks protect against web pages that try to control VDR:
+
+- Requests with an `Origin` header are rejected with `403 web_page`, so scripts in a browser can't use the API directly. See [Use from a web page](#use-from-a-web-page).
+- The `Host` header must contain an IP address, a local name or a name allowed with `--host`, otherwise the reply is `403 unknown_host`. The README lists the names that are always accepted. Requests from `127.0.0.1` are exempt.
+
+## Overview
+
+| Method | Address | Purpose | Since |
+|---|---|---|---|
+| GET | [`/api/info`](#get-apiinfo) | Versions, name and current channel | 0.3.0 |
+| GET | [`/api/channels`](#get-apichannels) | Channel list | 0.3.0 |
+| GET | [`/api/epg/now`](#get-apiepgnow) | Present programme of all channels | 0.3.0 |
+| GET | [`/api/epg/at/<time>`](#get-apiepgattime) | Programme of all channels at a given time | 0.4.0 |
+| GET | [`/api/epg/<channel>`](#get-apiepgchannel) | Schedule of one channel | 0.3.0 |
+| GET | [`/api/epg/repeats/<channel>/<event>`](#get-apiepgrepeatschannelevent) | Other programmes with the same title | 0.10.0 |
+| GET | [`/api/timers`](#get-apitimers) | Timers | 0.3.0 |
+| POST | [`/api/timers`](#post-apitimers) | Create a timer | 0.3.0 |
+| DELETE | [`/api/timers/<id>`](#delete-apitimersid) | Delete a timer | 0.3.0 |
+| GET | [`/api/recordings`](#get-apirecordings) | Recordings | 0.3.0 |
+| GET | [`/api/recordings/<id>`](#get-apirecordingsid) | One recording with its description | 0.3.0 |
+| DELETE | [`/api/recordings/<id>`](#delete-apirecordingsid) | Delete a recording | 0.3.0 |
+| POST | [`/api/recordings/<id>/play`](#post-apirecordingsidplay) | Replay a recording on the TV set | 0.3.0 |
+| POST | [`/api/key/<key>`](#post-apikeykey) | Press a key of the remote control | 0.3.0 |
+| POST | [`/api/channel/<channel>`](#post-apichannelchannel) | Switch the TV set to a channel | 0.3.0 |
+| GET | [`/live/<channel>/index.m3u8`](#get-livechannelindexm3u8) | Live TV as an HLS stream | 0.1.0 |
+| GET | [`/recording/<id>/index.m3u8`](#get-recordingidindexm3u8) | Recording as an HLS stream | 0.5.0 |
+| GET | [`/recording/<id>/picture.jpg`](#get-recordingidpicturejpg) | Picture from a recording | 0.7.0 |
+| GET | [`/s/<stream>/…`](#get-sstream) | Playlists and segments of a running stream | 0.1.0, `index.m3u8` 0.8.0 |
+| GET | [`/stop`](#get-stop) | End this client's stream | 0.1.0 |
+| GET | [`/grab.jpg`](#get-grabjpg) | Current picture including the menu | 0.2.0 |
+| GET | [`/status`](#get-status) | Encoder and running streams | 0.1.0 |
+
+## Data types
+
+### Channel parameter
+
+`<channel>` is either the channel number (`1`) or the channel ID (`S19.2E-1-1019-10301`). Prefer the ID: numbers change when the channel list is edited.
+
+### Channel
+
+| Field | Type | Description |
+|---|---|---|
+| `number` | number | Channel number |
+| `id` | string | Channel ID |
+| `name` | string | Name |
+| `shortName` | string, optional | Short name |
+| `provider` | string, optional | Provider |
+| `source` | string | Source, e.g. `S19.2E`, `C`, `T` |
+| `radio` | `true`, optional | The channel has no picture |
+| `encrypted` | `true`, optional | The channel is encrypted. VDR may still be able to decrypt it. |
+
+### Event
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | number | Event ID, only unique within its channel |
+| `start` | number | Start time |
+| `duration` | number | Duration |
+| `title` | string, optional | Title |
+| `shortText` | string, optional | Subtitle, often the episode |
+| `description` | string, optional | Description. Whether it is included, and how much of it, depends on the address. |
+
+### Timer
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | number | Timer ID, see [IDs](#ids-of-timers-and-recordings) |
+| `channel` | string | Channel ID |
+| `title` | string | File name of the recording, may contain folders separated by `~` |
+| `active` | `true`, optional | The timer is switched on |
+| `recording` | `true`, optional | The timer is recording right now |
+| `start`, `stop` | number | Start and end. Missing for repeating timers. |
+| `repeating` | `true`, optional | Repeating (weekday) timer |
+
+### Recording
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | number | Recording ID, see [IDs](#ids-of-timers-and-recordings) |
+| `name` | string | Name with folders, separated by `~`: `Series~Episode 1` |
+| `start` | number | Start time |
+| `duration` | number, optional | Length, missing if unknown |
+| `new` | `true`, optional | Not watched yet |
+| `errors` | `true`, optional | Recorded with reception errors (VDR 2.6.0 or later) |
+| `width`, `height` | number, optional | Picture size in pixels. Missing for radio or if not known yet. (0.6.0) |
+| `dolby` | `true`, optional | There is a Dolby Digital sound track (0.9.0) |
+
+### IDs of timers and recordings
+
+VDR assigns new IDs when it is restarted, so an ID from an old list may belong to something else. All requests that take the ID of a timer or recording and change, replay or stream it therefore accept `?start=<start>` with the `start` value from the list. If it doesn't match, nothing happens and the reply is `409 changed`: load the list again.
+
+`start` is optional, but strongly recommended for `DELETE`.
+
+## Information
+
+### GET /api/info
+
+```sh
+curl http://vdr:3080/api/info
+```
+
+```json
+{"api":1,"plugin":"0.10.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `api` | number | API version. It is only increased if existing clients could no longer handle the replies. |
+| `plugin` | string | Version of the plugin. Use it to check whether an address is available. |
+| `vdr` | string | Version of VDR |
+| `name` | string | VDR's name (SVDRP host name in VDR's setup) |
+| `channel` | [Channel](#channel), optional | The channel VDR is currently tuned to |
+
+## Channels
+
+### GET /api/channels
+
+All channels in the order of VDR's channel list, without group separators.
+
+```json
+{"channels":[
+{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"},
+{"number":2,"id":"S19.2E-1-1011-11110","name":"ZDF HD","provider":"ZDFvision","source":"S19.2E"}
+]}
+```
+
+## Programme guide
+
+The lists of all channels are in no particular order and only contain channels that have a programme. Match them with `/api/channels` by the channel ID; they may contain channels that aren't in that list.
+
+### GET /api/epg/now
+
+The present programme of every channel, as signalled by the broadcaster.
+
+| Parameter | Description |
+|---|---|
+| `text` | Optional. Include the first bytes of each description, up to 1000. Characters are not cut in half. Default: 0, no descriptions. (0.10.0) |
+
+```sh
+curl 'http://vdr:3080/api/epg/now?text=300'
+```
+
+```json
+{"events":[
+{"channel":"S19.2E-1-1019-10301","event":{"id":4711,"start":1798226100,"duration":5400,"title":"Wild Mountains","shortText":"Episode 3","description":"High above the valleys the day begins in thick fog. …"}}
+]}
+```
+
+`channel` is the channel ID, `event` an [Event](#event).
+
+### GET /api/epg/at/\<time\>
+
+The programme of every channel at the given time. Reply and parameter `text` as for `/api/epg/now`.
+
+```sh
+curl http://vdr:3080/api/epg/at/1798226100
+```
+
+Errors: `400 bad_time`
+
+### GET /api/epg/\<channel\>
+
+The present and all upcoming programmes of one channel, with their complete descriptions.
+
+```json
+{"events":[
+{"id":4711,"start":1798226100,"duration":5400,"title":"Wild Mountains","shortText":"Episode 3","description":"…"},
+{"id":4712,"start":1798231500,"duration":2700,"title":"News"}
+]}
+```
+
+Here the list consists of [Events](#event) directly, without `channel`. It is empty if there is no programme for this channel.
+
+Errors: `404 unknown_channel`
+
+### GET /api/epg/repeats/\<channel\>/\<event\>
+
+All other present and upcoming programmes with the same title, on any channel. Upper and lower case doesn't matter for ASCII letters. `<event>` is the `id` of an event of this channel.
+
+The reply looks like that of `/api/epg/now`, sorted by start time, with at most 100 programmes and the first 1000 bytes of each description.
+
+Errors: `404 unknown_channel`, `404 unknown_event`
+
+## Timers
+
+### GET /api/timers
+
+All local timers as a list of [Timers](#timer). Timers of other VDRs (peering) are left out.
+
+```json
+{"timers":[
+{"id":3,"channel":"S19.2E-1-1019-10301","title":"Wild Mountains","active":true,"start":1798225980,"stop":1798232100},
+{"id":5,"channel":"S19.2E-1-1011-11110","title":"News","active":true,"repeating":true}
+]}
+```
+
+### POST /api/timers
+
+Creates a single timer with priority 50 and lifetime 99.
+
+| Parameter | Description |
+|---|---|
+| `channel` | Required. Number or ID |
+| `start` | Required. Start time |
+| `stop` | Required. End time, less than 24 hours after `start` |
+| `title` | Required. File name of the recording. `~` separates folders; a colon is replaced. |
+
+Start and end are cut to whole minutes. Any lead and lag time must be included by the client. If the same timer already exists it is switched on and its ID is returned, so the request can safely be repeated.
+
+```sh
+curl -X POST 'http://vdr:3080/api/timers?channel=1&start=1798225980&stop=1798232100&title=Wild%20Mountains'
+```
+
+```json
+{"id":3}
+```
+
+Errors: `400 bad_timer`, `404 unknown_channel`
+
+### DELETE /api/timers/\<id\>
+
+Deletes a timer. If it is recording, the recording is stopped and what has been recorded so far is kept.
+
+| Parameter | Description |
+|---|---|
+| `start` | Optional, see [IDs](#ids-of-timers-and-recordings). For repeating timers, which have no `start` in the list, leave it out. |
+
+Errors: `404 unknown_timer`, `409 changed`
+
+## Recordings
+
+### GET /api/recordings
+
+All recordings as a list of [Recordings](#recording).
+
+```json
+{"recordings":[
+{"id":12,"name":"Documentaries~Under the Northern Lights","start":1798139700,"duration":5400,"new":true,"width":3840,"height":2160,"dolby":true}
+],"scanning":true}
+```
+
+`scanning` is `true` as long as the picture size and sound format of some recordings are still being determined in the background. Load the list again later to get them. The field is missing once all are known.
+
+### GET /api/recordings/\<id\>
+
+One [Recording](#recording) with these additional fields:
+
+| Field | Type | Description |
+|---|---|---|
+| `channelName` | string, optional | Name of the channel |
+| `title` | string, optional | Title from the programme guide |
+| `shortText` | string, optional | Subtitle |
+| `description` | string, optional | Complete description |
+
+Errors: `404 unknown_recording`
+
+### DELETE /api/recordings/\<id\>
+
+Deletes a recording, as in VDR's own menu.
+
+| Parameter | Description |
+|---|---|
+| `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
+
+```sh
+curl -X DELETE 'http://vdr:3080/api/recordings/12?start=1798139700'
+```
+
+Errors: `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use_replay`, `409 in_use`, `500 cant_delete`
+
+### POST /api/recordings/\<id\>/play
+
+Replays a recording on the TV set. To watch it on the client, see [`/recording/<id>/index.m3u8`](#get-recordingidindexm3u8).
+
+| Parameter | Description |
+|---|---|
+| `from` | Optional. `begin` starts at the beginning and deletes the saved position. Otherwise VDR continues where it was stopped. |
+| `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
+
+Errors: `404 unknown_recording`, `409 changed`
+
+## Remote control
+
+### POST /api/key/\<key\>
+
+Presses a key, like the SVDRP command `HITK`. Upper and lower case doesn't matter.
+
+| Group | Keys |
+|---|---|
+| Navigation | `Up` `Down` `Left` `Right` `Ok` `Back` `Menu` `Info` |
+| Colours | `Red` `Green` `Yellow` `Blue` |
+| Digits | `0` … `9` |
+| Replay | `Play` `Pause` `Play%2FPause` `Stop` `Record` `FastFwd` `FastRew` `Next` `Prev` |
+| Channel and sound | `Channel+` `Channel-` `PrevChannel` `Volume+` `Volume-` `Mute` `Audio` `Subtitles` |
+| Menus | `Schedule` `Channels` `Timers` `Recordings` `Setup` `Commands` |
+| Other | `Power` `User0` … `User9` |
+
+The slash in `Play/Pause` must be encoded as `%2F`. Some reverse proxies reject this (apache2: `AllowEncodedSlashes`), use `Play` and `Pause` there.
+
+```sh
+curl -X POST http://vdr:3080/api/key/Menu
+```
+
+The reply comes as soon as VDR has accepted the key, not when it has been handled.
+
+Errors: `404 unknown_key`, `503 keys_disabled`, `503 too_many_keys`
+
+### POST /api/channel/\<channel\>
+
+Switches the TV set to a channel. Returns the [Channel](#channel).
+
+Errors: `404 unknown_channel`, `503 cant_switch`
+
+## Streaming
+
+Streams are HLS (HTTP Live Streaming) with H.264 video in up to five quality levels and AAC stereo sound, one rendition per audio track (at most six). Segments are MPEG-TS.
+
+### Clients
+
+`/live`, `/recording/<id>/index.m3u8` and `/stop` accept `?client=<ID>`, any constant string that identifies the device. Without it the IP address is used. This matters behind a reverse proxy, where all clients have the same address.
+
+- A client has one stream at a time. If it starts another one, the previous one ends and its tuner is released.
+- Clients that watch the same live channel share a stream, including tuner and encoder. Every client gets a stream of its own for a recording.
+- The number of simultaneous streams is limited (setup option, default 2).
+
+### GET /live/\<channel\>/index.m3u8
+
+Starts live TV and returns the master playlist (`application/vnd.apple.mpegurl`). The reply only comes when the stream can be played, which usually takes a few seconds and up to 40 s for encrypted channels. Set the client's timeout accordingly.
+
+| Parameter | Description |
+|---|---|
+| `client` | Optional, see [Clients](#clients) |
+
+The playlist refers to addresses below `../../s/<stream>/`. Live TV can be rewound for the time set in the plugin's setup (default 60 s). A stream that is no longer requested ends after 20 s.
+
+```swift
+let url = URL(string: "http://vdr:3080/live/S19.2E-1-1019-10301/index.m3u8?client=my-device")!
+let player = AVPlayer(url: url)
+player.play()
+```
+
+Errors: `404 unknown_channel`, `501 no_encoder`, `503 no_tuner`, `503 too_many_streams`, `503 shutdown`, `504 no_signal`
+
+### GET /recording/\<id\>/index.m3u8
+
+Streams a recording in its full length, with seeking to any position. No tuner is needed. If the recording is still running, everything recorded before the request can be watched.
+
+| Parameter | Description |
+|---|---|
+| `client` | Optional, see [Clients](#clients) |
+| `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
+
+Transcoding stops after 60 s without a request and continues by itself with the next one. The stream ends after four hours without a request. VDR's saved position is neither used nor changed.
+
+Errors: `404 unknown_recording`, `409 changed`, `500 unreadable`, `501 old_format`, `501 no_encoder`, `503 too_many_streams`, `503 shutdown`, `504 unplayable`
+
+### GET /s/\<stream\>/…
+
+The parts of a running stream. `<stream>` is a random ID of 128 bits that is only valid while the stream exists.
+
+| Address | Reply |
+|---|---|
+| `/s/<stream>/index.m3u8` | Master playlist (0.8.0) |
+| `/s/<stream>/<rendition>.m3u8` | Playlist of a quality level or an audio track |
+| `/s/<stream>/<rendition>/<n>.ts` | Segment (`video/mp2t`) |
+
+Only take these addresses from the playlists, their names may change. The first one is meant for devices that can't log in to a reverse proxy, such as an Apple TV with AirPlay: load `/live/…` or `/recording/…` with the login, read `<stream>` from the playlist and pass on `/s/<stream>/index.m3u8`. See "AirPlay" in the README.
+
+Errors: `404 session_ended` (start the stream again), `404 not_found`
+
+### GET /stop
+
+Ends this client's stream at once and releases the tuner, unless another client is watching it as well. Replies with `{}` even if there was no stream.
+
+| Parameter | Description |
+|---|---|
+| `client` | Optional, the same as when starting the stream |
+
+## Pictures
+
+All pictures are JPEG (`image/jpeg`) with at most 1920×1080 pixels. Common parameters:
+
+| Parameter | Description |
+|---|---|
+| `width`, `height` | Optional. Size in pixels |
+| `quality` | Optional. 1 to 100, default 80 |
+
+If only one of `width` and `height` is given, the other one follows from the aspect ratio. If both are given, black bars are added where necessary. Without either the original size is used, up to the maximum.
+
+### GET /grab.jpg
+
+The current picture. Without `channel` it is taken from the output device, including menus and replay, like with the SVDRP command `GRAB`. The output device only scales it if both `width` and `height` are given, and then uses exactly this size without black bars.
+
+If there is no output device, or if a channel is given, the plugin receives the channel itself. The picture may then be about two seconds old. The tuner is used with the lowest priority and released 20 s after the last request.
+
+| Parameter | Description |
+|---|---|
+| `width`, `height`, `quality` | See above |
+| `channel` | Optional. Number or ID. Default: the channel VDR is tuned to |
+
+```sh
+curl -o tv.jpg 'http://vdr:3080/grab.jpg?width=1280&height=720'
+```
+
+Errors: `404 no_channel`, `404 unknown_channel`, `501 no_encoder`, `503 no_tuner`, `503 no_picture`, `503 no_decoder`, `504 no_signal`
+
+### GET /recording/\<id\>/picture.jpg
+
+A random picture from the middle part of a recording, avoiding black ones. Every request returns another one, so keep it if it is to stay the same.
+
+| Parameter | Description |
+|---|---|
+| `width`, `height`, `quality` | See above |
+| `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
+
+Errors: `404 unknown_recording`, `404 no_picture` (e.g. radio), `409 changed`, `501 old_format`, `501 no_encoder`
+
+## Server status
+
+### GET /status
+
+Shows which encoder is used and what is being streamed. Meant for diagnosis; `sessions` is empty if nothing is running. The first request after VDR's start may take a few seconds, because the encoders are still being tested. The same is returned by `svdrpsend PLUG vdrpilot STAT`.
+
+```json
+{"usable":true,"ffmpeg":"6.1.1","videoEncoder":"h264_vaapi","audioEncoder":"aac","gpuFilters":true,"tried":["…"],"missingDecoders":[],"missingFilters":[],"sessions":[{"channel":"S19.2E-1-1019-10301","name":"Das Erste HD","ready":true,"idleSeconds":1,"bufferPercent":0,"droppedPackets":0,"variants":[{"width":1280,"height":720,"fps":50.000,"kbps":3500}],"audio":["Deutsch","Deutsch (Dolby)"]}]}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `usable` | boolean | Streaming is possible |
+| `ffmpeg` | string | Version of FFmpeg |
+| `videoEncoder`, `audioEncoder` | string | Encoders in use |
+| `gpuFilters` | boolean | Deinterlacing and scaling are done by the graphics hardware |
+| `tried` | list of strings | Result for each encoder that has been tested, with the reason if it doesn't work |
+| `missingDecoders`, `missingFilters` | list of strings | Parts that this FFmpeg lacks |
+| `sessions` | list | Running streams |
+
+Fields of a stream:
+
+| Field | Type | Description |
+|---|---|---|
+| `channel` | string | Channel ID, for live TV |
+| `recording` | `true` | Instead of `channel`, for a recording |
+| `name` | string | Name of the channel or recording |
+| `ready` | boolean | The stream can be played |
+| `idleSeconds` | number | Time since the last request |
+| `bufferPercent` | number | Fill level of the receive buffer. If it keeps growing, the server is too slow. |
+| `droppedPackets` | number | Packets lost because the buffer was full |
+| `variants` | list | Quality levels with `width`, `height`, `fps` and `kbps` |
+| `audio` | list of strings | Names of the audio tracks |
+
+Unlike under `/api`, all fields are always present here, including those that are `false`.
+
+## Errors
+
+Errors have a status other than 200 and this body:
+
+```json
+{"error":"unknown_channel","message":"there is no such channel"}
+```
+
+`error` is constant and meant for programs. `message` is an English explanation that may change.
+
+### All addresses
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 403 | `access_denied` | The IP address isn't allowed |
+| 403 | `web_page` | The request has an `Origin` header |
+| 403 | `unknown_host` | The host name isn't known, see `--host` in the README |
+| 404 | `not_found` | There is nothing at this address, or not with this method. Also returned by older versions of the plugin for newer addresses. |
+| 405 | `method` | Method not supported |
+
+### By address
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `bad_time` | The time is missing or invalid |
+| 400 | `bad_timer` | A parameter is missing or invalid, or VDR rejects the timer |
+| 404 | `unknown_channel` | No such channel |
+| 404 | `unknown_event` | No such programme on this channel |
+| 404 | `unknown_timer` | No such timer |
+| 404 | `unknown_recording` | No such recording |
+| 404 | `unknown_key` | No such key |
+| 404 | `no_channel` | VDR isn't tuned to a channel |
+| 404 | `no_picture` | No picture could be read from the recording |
+| 404 | `session_ended` | The stream no longer exists, start it again |
+| 409 | `changed` | `start` doesn't match, load the list again |
+| 409 | `in_use_timer` | The recording is still running |
+| 409 | `in_use_replay` | The recording is being replayed on the TV set |
+| 409 | `in_use` | The recording is being edited, copied or moved |
+| 500 | `cant_delete` | VDR can't delete the recording |
+| 500 | `unreadable` | The recording's index can't be read |
+| 501 | `no_encoder` | No usable encoder, see `/status` |
+| 501 | `old_format` | Recordings made by VDR versions before 1.7 can't be streamed |
+| 503 | `cant_switch` | VDR can't switch to this channel |
+| 503 | `keys_disabled` | VDR doesn't accept keys at the moment |
+| 503 | `too_many_keys` | VDR hasn't handled the previous keys yet |
+| 503 | `no_tuner` | No tuner is available |
+| 503 | `no_picture` | The channel is a radio station |
+| 503 | `no_decoder` | FFmpeg can't decode this channel |
+| 503 | `too_many_streams` | The limit of simultaneous streams has been reached |
+| 503 | `shutdown` | VDR is shutting down |
+| 504 | `no_signal` | Nothing was received in time, or the channel can't be decrypted |
+| 504 | `unplayable` | The recording couldn't be started in time |
+
+A reverse proxy may reply with errors of its own, which don't have this format.
+
+## Notes for developers
+
+### Compatibility
+
+- Ignore fields you don't know, new ones may be added at any time.
+- Check `plugin` in `/api/info` before using an address or parameter from a later version. Unknown parameters are ignored.
+
+### Use from a web page
+
+The plugin rejects all requests with an `Origin` header and sends no CORS headers. A web app needs a web server that delivers the pages and passes on the requests to the plugin without this header. [VDR Pilot Web](https://github.com/derlange2k/vdrpilot-web) is a working example.
+
+Such a server must check by itself that requests come from its own pages. Otherwise any web page could control VDR through it.
+
+### Connections
+
+At most 64 connections are open at the same time. An idle one is closed after 20 s, or earlier if there are too many. The request line and all headers together may have at most 8 KB.
+
+### Trying it without VDR
+
+`make pilot-test` builds a program that serves `/live`, `/recording` and `/status` from files, see "Test without VDR" in the README.

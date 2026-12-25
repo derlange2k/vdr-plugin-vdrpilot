@@ -221,6 +221,9 @@ above the channel's resolution are left out.
 HTTP interface
 --------------
 
+This is an overview. API.md describes all addresses, parameters, replies and errors
+in detail.
+
   /live/<channel>/index.m3u8  Channel number or channel ID
                               (S19.2E-1-1019-10301). Replies only when the
                               stream can be played, which may take up to 40 s
