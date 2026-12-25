@@ -17,6 +17,10 @@ struct OsdImage {
   std::vector<uint32_t> argb; // width * height pixels
 };
 
+// Reduces the size to at most 1920x1080 and keeps the aspect ratio. Values up to 0
+// mean "not given".
+void LimitPictureSize(int &Width, int &Height);
+
 // Creates a JPEG picture. Both Frame and Osd may be NULL.
 bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Height, int Quality, std::string &Jpeg, std::string &Error);
 
@@ -31,6 +35,9 @@ public:
 private:
   SourceFactory &factory;
   OsdCallback osd;
+  std::mutex renderMutex;     // for the following two members
+  std::condition_variable rendered;
+  int rendering = 0;          // number of pictures being created
   std::mutex mutex;           // protects the following members
   std::condition_variable changed;
   std::thread worker;

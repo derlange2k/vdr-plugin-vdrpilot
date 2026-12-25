@@ -5,11 +5,19 @@
  */
 
 #include "format.h"
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fstream>
 #include "avcompat.h"
+#include "pilotconfig.h"
 
 #define MAX_BYTES  (8 * 1024 * 1024) // the first picture should be complete by then
 #define MAX_RADIO  (512 * 1024)      // a video stream should have been announced by then
 #define RETRY_TIME 60                // seconds
+#define SAVE_COUNT 100               // save after this many new sizes at the latest
 
 bool ReadPictureSize(const std::string &Directory, PictureSize &Size)
 {
@@ -69,6 +77,51 @@ FormatCache::~FormatCache()
      thread.join();
 }
 
+// Each line contains width, height and directory. Radio recordings have the size 0.
+void FormatCache::Load(const std::string &FileName)
+{
+  std::lock_guard<std::mutex> lock(mutex);
+  fileName = FileName;
+  std::ifstream f(fileName);
+  std::string line;
+  while (std::getline(f, line)) {
+        char *p;
+        long width = strtol(line.c_str(), &p, 10);
+        long height = strtol(p, &p, 10);
+        if (*p != ' ' || p[1] != '/' || width < 0 || height < 0 || width > 16384 || height > 16384)
+           continue;
+        Entry &e = entries[p + 1];
+        e.size.width = int(width);
+        e.size.height = int(height);
+        e.waiting = false;
+        }
+}
+
+void FormatCache::Save(std::unique_lock<std::mutex> &Lock)
+{
+  modified = false;
+  if (fileName.empty())
+     return;
+  std::map<std::string, PictureSize> sizes;
+  for (auto &i : entries) {
+      if (!i.second.waiting && !i.second.failed && i.first.find('\n') == std::string::npos)
+         sizes[i.first] = i.second.size;
+      }
+  Lock.unlock();
+  const std::string temp = fileName + ".new";
+  std::ofstream f(temp, std::ios::trunc);
+  for (auto &i : sizes) {
+      if (access(i.first.c_str(), F_OK) == 0 || errno != ENOENT) // forget deleted recordings
+         f << std::to_string(i.second.width) << ' ' << std::to_string(i.second.height) << ' ' << i.first << '\n';
+      }
+  f.close();
+  if (!f || rename(temp.c_str(), fileName.c_str()) != 0) {
+     PilotLog(PLOG_ERROR, "can't write %s: %s", fileName.c_str(), strerror(errno));
+     unlink(temp.c_str());
+     }
+  Lock.lock();
+}
+
 bool FormatCache::Get(const std::string &Directory, PictureSize &Size)
 {
   std::lock_guard<std::mutex> lock(mutex);
@@ -91,7 +144,12 @@ bool FormatCache::Get(const std::string &Directory, PictureSize &Size)
 void FormatCache::Action(void)
 {
   std::unique_lock<std::mutex> lock(mutex);
+  int count = 0;
   for (;;) {
+      if (modified && (stop || queue.empty() || count >= SAVE_COUNT)) {
+         Save(lock);
+         count = 0;
+         }
       changed.wait(lock, [this] { return stop || !queue.empty(); });
       if (stop)
          return;
@@ -106,5 +164,9 @@ void FormatCache::Action(void)
       e.failed = !ok;
       e.waiting = false;
       e.time = std::chrono::steady_clock::now();
+      if (ok) {
+         modified = true;
+         count++;
+         }
       }
 }

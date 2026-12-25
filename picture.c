@@ -17,6 +17,9 @@
 #define WAIT_SCRAMBLED   20 // ...of an encrypted channel...
 #define WAIT_WITH_OSD     1 // ...and if there is a menu to be shown anyway
 #define RETRY_SECONDS     3
+#define MAX_RENDERING     2 // pictures created at the same time, each needs a lot of memory
+#define MAX_WIDTH      1920
+#define MAX_HEIGHT     1080
 #define PICTURE_PRIORITY -50 // give way to recordings, live TV and our own streams
 
 #define RANDOM_TRIES 4               // to find a picture that isn't black
@@ -126,6 +129,21 @@ static void BlendOsd(AVFrame *Picture, const OsdImage &Osd)
       }
 }
 
+void LimitPictureSize(int &Width, int &Height)
+{
+  double factor = 1;
+  if (Width > MAX_WIDTH)
+     factor = double(MAX_WIDTH) / Width;
+  if (Height > MAX_HEIGHT)
+     factor = std::min(factor, double(MAX_HEIGHT) / Height);
+  if (factor < 1) {
+     if (Width > 0)
+        Width = std::max(1, int(lrint(Width * factor)));
+     if (Height > 0)
+        Height = std::max(1, int(lrint(Height * factor)));
+     }
+}
+
 bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Height, int Quality, std::string &Jpeg, std::string &Error)
 {
   double aspect = 16.0 / 9;
@@ -136,12 +154,14 @@ bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Hei
      }
   if (Width <= 0 && Height <= 0)
      Height = Frame ? Frame->height : 720;
+  LimitPictureSize(Width, Height); // also avoids an overflow
   if (Height <= 0)
      Height = int(lrint(Width / aspect));
   if (Width <= 0)
      Width = int(lrint(Height * aspect));
-  Width = std::min(std::max(Width, 64), 3840) & ~1;
-  Height = std::min(std::max(Height, 64), 2160) & ~1;
+  LimitPictureSize(Width, Height);
+  Width = std::max(Width, 64) & ~1;
+  Height = std::max(Height, 64) & ~1;
 
   FramePtr picture(av_frame_alloc());
   picture->format = AV_PIX_FMT_BGR24;
@@ -597,13 +617,24 @@ std::string PictureGrabber::Grab(const std::string &Channel, int Width, int Heig
      }
   if (!picture && !hasOsd)
      return "";
+  image = OsdImage();
+  {
+    std::unique_lock<std::mutex> lock(renderMutex);
+    rendered.wait(lock, [this] { return rendering < MAX_RENDERING; });
+    rendering++;
+  }
   // The menu may have changed while waiting:
   if (osd) {
-     image = OsdImage();
      hasOsd = osd(image);
      }
   std::string jpeg;
-  if (!RenderPicture(picture.get(), hasOsd ? &image : NULL, Width, Height, Quality, jpeg, Error)) {
+  bool ok = RenderPicture(picture.get(), hasOsd ? &image : NULL, Width, Height, Quality, jpeg, Error);
+  {
+    std::lock_guard<std::mutex> lock(renderMutex);
+    rendering--;
+  }
+  rendered.notify_one();
+  if (!ok) {
      Status = 501;
      Code = "no_encoder";
      return "";

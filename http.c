@@ -33,7 +33,11 @@
 #endif
 
 #define MAX_CONNECTIONS 64
-#define MAX_HEADER 8192
+#define MAX_DENIED       8 // connections of clients that only get an error message
+#define MAX_HEADER    8192
+#define IDLE_SECONDS    20 // how long to wait for the next request...
+#define HEADER_SECONDS  10 // ...and for the rest of it...
+#define DENIED_SECONDS   3 // ...or for all of it if access is denied
 
 static std::string UrlDecode(const std::string &s)
 {
@@ -72,6 +76,19 @@ static bool StripSuffix(std::string &s, const char *Suffix)
   return true;
 }
 
+static std::string Lower(std::string s)
+{
+  for (char &c : s)
+      c = char(tolower((unsigned char)c));
+  return s;
+}
+
+static bool EndsWith(const std::string &s, const char *Suffix)
+{
+  size_t n = strlen(Suffix);
+  return s.size() >= n && s.compare(s.size() - n, n, Suffix) == 0;
+}
+
 HttpServer::HttpServer(SessionManager &Manager, PictureGrabber &Grabber, AccessCheck Allowed, Api *Api)
 :manager(Manager)
 ,grabber(Grabber)
@@ -85,8 +102,17 @@ HttpServer::~HttpServer()
   Stop();
 }
 
+void HttpServer::AddHostName(const std::string &Name)
+{
+  if (!Name.empty())
+     hostNames.insert(Lower(Name));
+}
+
 bool HttpServer::Start(int Port)
 {
+  char name[256] = "";
+  if (gethostname(name, sizeof(name) - 1) == 0)
+     AddHostName(name);
   listener = socket(AF_INET, SOCK_STREAM, 0);
   if (listener < 0)
      return false;
@@ -118,9 +144,36 @@ void HttpServer::Stop(void)
      listener = -1;
      }
   std::unique_lock<std::mutex> lock(mutex);
-  for (int s : connections)
-      shutdown(s, SHUT_RDWR);
+  for (auto &c : connections)
+      shutdown(c.first, SHUT_RDWR);
   finished.wait(lock, [this] { return connections.empty(); });
+}
+
+// To be called with 'mutex' locked. If there are too many connections, the one that
+// has been waiting longest for a request is closed. Otherwise clients that never
+// send one could keep everybody else out.
+bool HttpServer::MakeRoom(bool Allowed)
+{
+  const size_t limit = Allowed ? MAX_CONNECTIONS : MAX_DENIED;
+  size_t all = 0, open = 0;
+  std::pair<const int, Connection> *oldest = NULL;
+  for (auto &c : connections) {
+      if (c.second.allowed != Allowed)
+         continue;
+      all++;
+      if (c.second.closing)
+         continue;
+      open++;
+      if (c.second.waiting && (!oldest || c.second.since < oldest->second.since))
+         oldest = &c;
+      }
+  if (open < limit)
+     return true;
+  if (!oldest || all >= 2 * limit)
+     return false;
+  oldest->second.closing = true;
+  shutdown(oldest->first, SHUT_RDWR);
+  return true;
 }
 
 void HttpServer::Accept(void)
@@ -141,18 +194,21 @@ void HttpServer::Accept(void)
         setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
 #endif
         struct timeval timeout = { 20, 0 };
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        Connection connection;
+        connection.allowed = allowed(a.sin_addr.s_addr);
+        connection.since = Clock::now();
         std::lock_guard<std::mutex> lock(mutex);
-        if (connections.size() >= MAX_CONNECTIONS) {
+        if (!MakeRoom(connection.allowed)) {
            close(s);
            continue;
            }
         try {
-           std::thread(&HttpServer::Serve, this, s, uint32_t(a.sin_addr.s_addr), allowed(a.sin_addr.s_addr)).detach();
-           connections.insert(s);
+           connections[s] = connection;
+           std::thread(&HttpServer::Serve, this, s, uint32_t(a.sin_addr.s_addr), connection.allowed).detach();
            }
         catch (const std::exception &) {
+           connections.erase(s);
            close(s);
            }
         }
@@ -171,6 +227,21 @@ static bool SendAll(int Socket, const void *Data, size_t Size, int Flags = 0)
         Size -= n;
         }
   return true;
+}
+
+// Returns the number of bytes, or 0 if there are none until Deadline.
+static ssize_t Receive(int Socket, char *Buffer, size_t Size, Clock::time_point Deadline)
+{
+  for (;;) {
+      auto left = std::chrono::duration_cast<std::chrono::milliseconds>(Deadline - Clock::now()).count();
+      if (left <= 0)
+         return 0;
+      struct pollfd p = { Socket, POLLIN, 0 };
+      int r = poll(&p, 1, int(left));
+      if (r < 0 && errno == EINTR)
+         continue;
+      return r > 0 ? recv(Socket, Buffer, Size, 0) : 0;
+      }
 }
 
 static std::string AddressString(uint32_t Ip)
@@ -200,17 +271,31 @@ void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
   bool go = true;
   while (go && !stopping) {
         size_t end;
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          Connection &c = connections[Socket];
+          c.waiting = true;
+          c.since = Clock::now();
+        }
+        // The time for a request is limited as a whole, not for each part of it:
+        auto deadline = Clock::now() + std::chrono::seconds(!Allowed ? DENIED_SECONDS : input.empty() ? IDLE_SECONDS : HEADER_SECONDS);
         while ((end = input.find("\r\n\r\n")) == std::string::npos) {
               char buffer[2048];
-              ssize_t n = input.size() < MAX_HEADER ? recv(Socket, buffer, sizeof(buffer), 0) : 0;
+              ssize_t n = input.size() < MAX_HEADER ? Receive(Socket, buffer, sizeof(buffer), deadline) : 0;
               if (n <= 0) {
                  go = false;
                  break;
                  }
+              if (input.empty())
+                 deadline = std::min(deadline, Clock::now() + std::chrono::seconds(HEADER_SECONDS));
               input.append(buffer, n);
               }
         if (!go)
            break;
+        {
+          std::lock_guard<std::mutex> lock(mutex);
+          connections[Socket].waiting = false;
+        }
         std::string header = input.substr(0, end);
         input.erase(0, end + 4);
         Request request;
@@ -221,11 +306,13 @@ void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
         size_t q = line[1].find('?');
         request.path = line[1].substr(0, q);
         request.query = q != std::string::npos ? line[1].substr(q + 1) : "";
-        for (char &c : header)
-            c = char(tolower((unsigned char)c));
+        header = Lower(header);
         request.keepAlive = line[2] == "HTTP/1.1" && header.find("\r\nconnection: close") == std::string::npos;
         request.client = request.address = Address;
         request.ip = Ip;
+        size_t h = header.find("\r\nhost:");
+        if (h != std::string::npos)
+           request.host = header.substr(h + 7, header.find("\r\n", h + 7) - h - 7);
         request.fromPage = header.find("\r\norigin:") != std::string::npos;
         for (const std::string &p : Split(request.query, '&')) {
             if (p.compare(0, 7, "client=") == 0 && p.size() > 7)
@@ -274,6 +361,32 @@ HttpServer::Response HttpServer::Error(int Status, const std::string &Code, cons
   return r;
 }
 
+// A web page can make its own host name point to an address in the local network and
+// then read everything from there ("DNS rebinding"). The browser still sends that name.
+bool HttpServer::KnownHost(const Request &Request) const
+{
+  if (Request.host.empty() || Request.ip == htonl(INADDR_LOOPBACK)) // or a reverse proxy, which checks the name itself
+     return true;
+  std::string name = Request.host;
+  name.erase(0, name.find_first_not_of(" \t"));
+  name.erase(name.find_last_not_of(" \t") + 1);
+  if (!name.empty() && name[0] == '[')
+     return true; // IPv6 address
+  name = name.substr(0, name.find(':'));
+  if (!name.empty() && name.back() == '.')
+     name.pop_back();
+  struct in_addr a;
+  if (name.find('.') == std::string::npos || inet_pton(AF_INET, name.c_str(), &a) == 1 || hostNames.count(name))
+     return true;
+  // These can't be registered on the Internet:
+  static const char *Local[] = { ".local", ".lan", ".home", ".internal", ".intranet", ".localdomain", ".home.arpa", ".fritz.box" };
+  for (const char *suffix : Local) {
+      if (EndsWith(name, suffix))
+         return true;
+      }
+  return false;
+}
+
 HttpServer::Response HttpServer::HandleApi(const Request &Request, const std::vector<std::string> &Path)
 {
   if (!api->Allowed(Request.ip))
@@ -282,10 +395,6 @@ HttpServer::Response HttpServer::HandleApi(const Request &Request, const std::ve
   request.method = Request.method == "HEAD" ? "GET" : Request.method;
   if (request.method != "GET" && request.method != "POST" && request.method != "DELETE")
      return Error(405, "method", "only GET, POST and DELETE are supported");
-  // Browsers let any web page send requests to addresses in the local network, but
-  // they add an "Origin" header. The app doesn't.
-  if (request.method != "GET" && Request.fromPage)
-     return Error(403, "web_page", "web pages must not control VDR");
   for (size_t i = 1; i < Path.size(); i++)
       request.path.push_back(UrlDecode(Path[i]));
   for (auto &a : Arguments(Request.query))
@@ -338,6 +447,12 @@ HttpServer::Response HttpServer::HandleRecording(const Request &Request, const s
 
 HttpServer::Response HttpServer::Handle(const Request &Request)
 {
+  // Browsers let any web page send requests to addresses in the local network, but
+  // they add an "Origin" header. The app doesn't.
+  if (Request.fromPage)
+     return Error(403, "web_page", "web pages must not control VDR");
+  if (!KnownHost(Request))
+     return Error(403, "unknown_host", "this host name is unknown, start the plugin with --host=<name> or use the IP address");
   std::vector<std::string> path = Split(Request.path, '/');
   if (!path.empty() && path[0] == "api" && api)
      return HandleApi(Request, path);

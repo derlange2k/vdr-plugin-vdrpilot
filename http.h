@@ -8,6 +8,7 @@
 #define __VDRPILOT_HTTP_H
 
 #include <functional>
+#include <map>
 #include <set>
 #include "api.h"
 #include "picture.h"
@@ -17,10 +18,17 @@ class HttpServer {
 public:
   typedef std::function<bool(uint32_t Address)> AccessCheck; // IPv4, network byte order
 private:
+  struct Connection {
+    bool allowed = false;
+    bool waiting = true;     // for a request
+    bool closing = false;    // makes room for another connection
+    Clock::time_point since; // when it started waiting
+  };
   struct Request {
     std::string method, path, query, client, address;
     uint32_t ip = 0;
     bool keepAlive = true;
+    std::string host;      // the name the client has used for this server
     bool fromPage = false; // sent by a web page
   };
   struct Response {
@@ -39,9 +47,12 @@ private:
   std::atomic<bool> stopping{ false };
   std::mutex mutex;
   std::condition_variable finished;
-  std::set<int> connections;
+  std::map<int, Connection> connections; // by socket
+  std::set<std::string> hostNames;
   std::mutex pictureMutex; // only one picture of a recording at a time
   void Accept(void);
+  bool MakeRoom(bool Allowed);
+  bool KnownHost(const Request &Request) const;
   void Serve(int Socket, uint32_t Ip, bool Allowed);
   Response Handle(const Request &Request);
   Response HandleApi(const Request &Request, const std::vector<std::string> &Path);
@@ -50,6 +61,9 @@ private:
 public:
   HttpServer(SessionManager &Manager, PictureGrabber &Grabber, AccessCheck Allowed, Api *Api = NULL);
   ~HttpServer();
+  // Browsers may only use this name, besides IP addresses and local names. To be
+  // called before Start().
+  void AddHostName(const std::string &Name);
   bool Start(int Port);
   void Stop(void);
 };

@@ -63,3 +63,13 @@ VDR Plugin 'vdrpilot' Revision History
 
 - New address /recording/<id>/picture.jpg: a random picture from the middle part of
   a recording.
+
+2026-12-25: Version 0.7.1
+
+- Clients that open many connections without sending a request can't block the
+  server any more. This also applies to clients without access.
+- Pictures have at most 1920x1080 pixels, and only two are created at the same time.
+- Requests of web pages and to unknown host names are rejected (protection against
+  DNS rebinding). New option --host to allow further names.
+- /api/epg/now and /api/epg/at/<time> no longer include descriptions.
+- The picture sizes of recordings are kept when VDR is restarted.

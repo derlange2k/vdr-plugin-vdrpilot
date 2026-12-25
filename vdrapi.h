@@ -45,6 +45,7 @@ private:
   ApiReply Play(int Id, const ApiRequest &Request);
 public:
   cVdrApi(const char *Version, AccessCheck Allowed);
+  void SetCacheDirectory(const std::string &Directory) { formats.Load(Directory + "/formats"); }
   virtual bool Allowed(uint32_t Address) override { return allowed(Address); }
   virtual ApiReply Handle(const ApiRequest &Request) override;
   virtual ApiReply FindRecording(int Id, const ApiRequest &Request, RecordingFiles &Files) override;

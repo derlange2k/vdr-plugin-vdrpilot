@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.7.0";
+static const char *VERSION        = "0.7.1";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -190,20 +190,26 @@ cPluginVdrpilot::~cPluginVdrpilot()
 const char *cPluginVdrpilot::CommandLineHelp(void)
 {
   return "  -d DEV,   --device=DEV   use the given render node for VAAPI\n"
-         "                           (default: the first one that works)\n";
+         "                           (default: the first one that works)\n"
+         "  -H NAME,  --host=NAME    also accept requests to this host name, may be\n"
+         "                           given several times (see README, Access)\n";
 }
 
 bool cPluginVdrpilot::ProcessArgs(int argc, char *argv[])
 {
   static const struct option Options[] = {
     { "device", required_argument, NULL, 'd' },
+    { "host", required_argument, NULL, 'H' },
     { NULL, 0, NULL, 0 }
     };
   int c;
-  while ((c = getopt_long(argc, argv, "d:", Options, NULL)) != -1) {
-        if (c != 'd')
+  while ((c = getopt_long(argc, argv, "d:H:", Options, NULL)) != -1) {
+        if (c == 'd')
+           device = optarg;
+        else if (c == 'H')
+           server.AddHostName(optarg);
+        else
            return false;
-        device = optarg;
         }
   return true;
 }
@@ -236,6 +242,8 @@ bool cPluginVdrpilot::Start(void)
      }
   else
      isyslog("vdrpilot: %s: %s, so live TV is for private networks only and remote control as defined in svdrphosts.conf", *FileName, strerror(errno));
+  if (const char *Directory = CacheDirectory(PLUGIN_NAME_I18N))
+     api.SetCacheDirectory(Directory);
   ApplySetup();
   manager.Start();
   // Testing the encoders may take a few seconds, so don't delay VDR's start:

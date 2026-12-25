@@ -8,6 +8,7 @@
  */
 
 #include "vdrapi.h"
+#include "picture.h"
 #include <vdr/channels.h>
 #include <vdr/device.h>
 #include <vdr/epg.h>
@@ -99,15 +100,18 @@ static std::string ChannelJson(const cChannel *Channel)
                 .Get();
 }
 
-static std::string EventJson(const cEvent *Event)
+// The descriptions would make up most of a list of all channels.
+static std::string EventJson(const cEvent *Event, bool Description)
 {
-  return cJson().Add("id", Event->EventID())
-                .Add("start", Event->StartTime())
-                .Add("duration", Event->Duration())
-                .Add("title", Event->Title())
-                .Add("shortText", Event->ShortText())
-                .Add("description", Event->Description())
-                .Get();
+  cJson j;
+  j.Add("id", Event->EventID())
+   .Add("start", Event->StartTime())
+   .Add("duration", Event->Duration())
+   .Add("title", Event->Title())
+   .Add("shortText", Event->ShortText());
+  if (Description)
+     j.Add("description", Event->Description());
+  return j.Get();
 }
 
 // --- Helpers ---------------------------------------------------------------
@@ -220,7 +224,7 @@ ApiReply cVdrApi::PresentEvents(void)
   LOCK_SCHEDULES_READ;
   for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
       if (const cEvent *Event = Schedule->GetPresentEvent())
-         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event)).Get());
+         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, false)).Get());
       }
   return ListReply("events", List);
 }
@@ -234,7 +238,7 @@ ApiReply cVdrApi::EventsAt(time_t Time)
   for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
       const cEvent *Event = Schedule->GetEventAround(Time);
       if (Event && Event->EndTime() > Time) // GetEventAround() also returns one that ends at this time
-         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event)).Get());
+         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, false)).Get());
       }
   return ListReply("events", List);
 }
@@ -251,7 +255,7 @@ ApiReply cVdrApi::Schedule(const std::string &Channel)
   if (const cSchedule *Schedule = Schedules->GetSchedule(c)) {
      for (const cEvent *Event = Schedule->Events()->First(); Event; Event = Schedule->Events()->Next(Event)) {
          if (Event->EndTime() > Now)
-            AddTo(List, EventJson(Event));
+            AddTo(List, EventJson(Event, true));
          }
      }
   return ListReply("events", List);
@@ -523,6 +527,7 @@ std::string cVdrApi::Grab(int Width, int Height, int Quality)
      return "";
   cDevice *Device = cDevice::PrimaryDevice();
   int Size = 0;
+  LimitPictureSize(Width, Height);
   bool Scale = Width > 0 && Height > 0;
   uchar *Image = Device ? Device->GrabImage(Size, true, constrain(Quality, 1, 100), Scale ? Width : -1, Scale ? Height : -1) : NULL;
   std::string s;
