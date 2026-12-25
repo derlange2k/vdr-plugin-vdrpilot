@@ -66,9 +66,86 @@ into the directory plugins/vdrpilot in VDR's configuration directory, which is
 /var/lib/vdr/plugins/vdrpilot on Debian/Ubuntu; a template is included. Then
 only this file counts, and it applies to everything. It is only read when VDR
 starts; its full path is written to the syslog at that time.
-Don't open the port to the Internet, use a VPN when away from home: whoever has
-access can switch channels and delete recordings. Web pages in a browser can't
-change anything, the plugin rejects such requests.
+Don't open the port to the Internet, use a VPN or a reverse proxy with a login
+when away from home (see below): whoever has access can switch channels and
+delete recordings. Web pages in a browser can't change anything, the plugin
+rejects such requests.
+
+Reverse proxy (HTTPS and login)
+-------------------------------
+
+The plugin itself only speaks HTTP. A web server in front of it adds HTTPS and,
+optionally, a user and password (basic authentication). In the app turn on
+"Access via Reverse Proxy", enter the host name and port of the web server and,
+if needed, the user and password.
+
+- The certificate must be valid and match the host name, e.g. from Let's Encrypt.
+  iOS doesn't accept self-signed ones.
+- The plugin needs a host name of its own (vdr.example.com); a sub-directory
+  (example.com/vdr) doesn't work with the app.
+- All requests now come from the proxy's address. This address must be allowed in
+  vdrpilothosts.conf (or svdrphosts.conf): 127.0.0.1 if the web server runs on the
+  VDR itself. The plugin can no longer tell the devices apart, so everybody who
+  gets past the proxy has full access. If the proxy can be reached from the
+  Internet, always use a login.
+- Encrypted channels may take more than 40 s to start, hence the longer timeouts.
+
+Creating the user "vdr" (package apache2-utils, also for nginx; asks for the
+password):
+
+  htpasswd -B -c /etc/vdrpilot.htpasswd vdr
+  chown root:www-data /etc/vdrpilot.htpasswd
+  chmod 640 /etc/vdrpilot.htpasswd
+
+apache2, /etc/apache2/sites-available/vdrpilot.conf:
+
+  <VirtualHost *:443>
+      ServerName vdr.example.com
+
+      SSLEngine on
+      SSLCertificateFile    /etc/letsencrypt/live/vdr.example.com/fullchain.pem
+      SSLCertificateKeyFile /etc/letsencrypt/live/vdr.example.com/privkey.pem
+
+      ProxyRequests Off
+      ProxyPass        / http://127.0.0.1:3080/ timeout=120 disablereuse=on
+      ProxyPassReverse / http://127.0.0.1:3080/
+
+      # Login, leave this block out if you don't want one
+      <Location "/">
+          AuthType Basic
+          AuthName "VDR"
+          AuthUserFile /etc/vdrpilot.htpasswd
+          Require valid-user
+      </Location>
+  </VirtualHost>
+
+  a2enmod ssl proxy proxy_http auth_basic authn_file
+  a2ensite vdrpilot
+  apache2ctl configtest && systemctl reload apache2
+
+nginx, /etc/nginx/sites-available/vdrpilot:
+
+  server {
+      listen 443 ssl;
+      server_name vdr.example.com;
+
+      ssl_certificate     /etc/letsencrypt/live/vdr.example.com/fullchain.pem;
+      ssl_certificate_key /etc/letsencrypt/live/vdr.example.com/privkey.pem;
+
+      # Login, leave these two lines out if you don't want one
+      auth_basic           "VDR";
+      auth_basic_user_file /etc/vdrpilot.htpasswd;
+
+      location / {
+          proxy_pass http://127.0.0.1:3080;
+          proxy_read_timeout 120s;
+      }
+  }
+
+  ln -s /etc/nginx/sites-available/vdrpilot /etc/nginx/sites-enabled/
+  nginx -t && systemctl reload nginx
+
+Test (asks for the password): curl -u vdr https://vdr.example.com/status
 
 Settings (menu Setup/Plugins/vdrpilot)
 --------------------------------------
