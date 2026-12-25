@@ -20,26 +20,50 @@
 #include <vdr/timers.h>
 #include "osd.h"
 #include "session.h"
+#include <algorithm>
+#include <stdint.h>
 #include <stdlib.h>
+#include <strings.h>
 #include <time.h>
+#include <utility>
+#include <vector>
 
 #define API_VERSION 1           // increase this if old apps can't handle the replies any more
 #define GRAB_RETRY  30          // seconds to wait after the output device had no picture
+#define MAX_TEXT    1000        // bytes of a description in a list of all channels
+#define MAX_REPEATS 100
 #define MAX_TIMER   (24 * 3600) // seconds
 
 // --- JSON ------------------------------------------------------------------
 
 // Texts from VDR, which may use another character set, and from broadcasters,
 // which may contain anything. A single wrong byte would make the reply unusable.
-static std::string Text(const char *s)
+static std::string ToUtf8(const char *s)
 {
   if (!s)
-     return "\"\"";
+     return "";
   if (cCharSetConv::SystemCharacterTable()) {
      cCharSetConv Conv(NULL, "UTF-8");
-     return JsonString(ValidUtf8(Conv.Convert(s)));
+     return ValidUtf8(Conv.Convert(s));
      }
-  return JsonString(ValidUtf8(s));
+  return ValidUtf8(s);
+}
+
+static std::string Text(const char *s)
+{
+  return JsonString(ToUtf8(s));
+}
+
+// The beginning of a text, at most Max bytes, without cutting a character in half.
+static std::string Excerpt(const char *s, size_t Max)
+{
+  std::string t = ToUtf8(s);
+  if (t.size() > Max) {
+     while (Max > 0 && (t[Max] & 0xC0) == 0x80)
+           Max--;
+     t.resize(Max);
+     }
+  return t;
 }
 
 static std::string FromUtf8(const std::string &s)
@@ -100,8 +124,9 @@ static std::string ChannelJson(const cChannel *Channel)
                 .Get();
 }
 
-// The descriptions would make up most of a list of all channels.
-static std::string EventJson(const cEvent *Event, bool Description)
+// The descriptions would make up most of a list of all channels, so such a list has
+// at most the first MaxText bytes of them.
+static std::string EventJson(const cEvent *Event, size_t MaxText)
 {
   cJson j;
   j.Add("id", Event->EventID())
@@ -109,8 +134,8 @@ static std::string EventJson(const cEvent *Event, bool Description)
    .Add("duration", Event->Duration())
    .Add("title", Event->Title())
    .Add("shortText", Event->ShortText());
-  if (Description)
-     j.Add("description", Event->Description());
+  if (MaxText && Event->Description() && *Event->Description())
+     j.Object("description", JsonString(Excerpt(Event->Description(), MaxText)));
   return j.Get();
 }
 
@@ -133,6 +158,12 @@ static bool SameStart(const ApiRequest &Request, time_t Start)
 {
   const std::string &s = Request.Arg("start");
   return s.empty() || strtoll(s.c_str(), NULL, 10) == (long long)Start;
+}
+
+// How much of the descriptions a list of all channels shall have, by default nothing.
+static size_t TextSize(const ApiRequest &Request)
+{
+  return std::min(std::max(atoi(Request.Arg("text").c_str()), 0), MAX_TEXT);
 }
 
 static ApiReply Changed(void)
@@ -167,11 +198,13 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
      if (p.size() == 1 && What == "channels")
         return Channels();
      if (p.size() == 2 && What == "epg")
-        return p[1] == "now" ? PresentEvents() : Schedule(p[1]);
+        return p[1] == "now" ? PresentEvents(TextSize(Request)) : Schedule(p[1]);
      if (p.size() == 3 && What == "epg" && p[1] == "at") {
         time_t Time = strtoll(p[2].c_str(), NULL, 10);
-        return Time > 0 ? EventsAt(Time) : ApiReply::Error(400, "bad_time", "the time must be given in seconds since 1970");
+        return Time > 0 ? EventsAt(Time, TextSize(Request)) : ApiReply::Error(400, "bad_time", "the time must be given in seconds since 1970");
         }
+     if (p.size() == 4 && What == "epg" && p[1] == "repeats")
+        return Repeats(p[2], strtoul(p[3].c_str(), NULL, 10));
      if (p.size() == 1 && What == "timers")
         return Timers();
      if (p.size() == 1 && What == "recordings")
@@ -218,28 +251,64 @@ ApiReply cVdrApi::Channels(void)
   return ListReply("channels", List);
 }
 
-ApiReply cVdrApi::PresentEvents(void)
+ApiReply cVdrApi::PresentEvents(size_t MaxText)
 {
   std::string List;
   LOCK_SCHEDULES_READ;
   for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
       if (const cEvent *Event = Schedule->GetPresentEvent())
-         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, false)).Get());
+         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, MaxText)).Get());
       }
   return ListReply("events", List);
 }
 
 // The programme that is on at the given time on every channel. Unlike the present
 // event this doesn't depend on the running status sent by the channel.
-ApiReply cVdrApi::EventsAt(time_t Time)
+ApiReply cVdrApi::EventsAt(time_t Time, size_t MaxText)
 {
   std::string List;
   LOCK_SCHEDULES_READ;
   for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
       const cEvent *Event = Schedule->GetEventAround(Time);
       if (Event && Event->EndTime() > Time) // GetEventAround() also returns one that ends at this time
-         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, false)).Get());
+         AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, MaxText)).Get());
       }
+  return ListReply("events", List);
+}
+
+// All present and upcoming programmes with the same title, on any channel.
+ApiReply cVdrApi::Repeats(const std::string &Channel, uint32_t EventId)
+{
+  std::vector<std::pair<time_t, std::string>> Found;
+  time_t Now = time(NULL);
+  LOCK_CHANNELS_READ;
+  const cChannel *c = FindChannel(Channels, Channel);
+  if (!c)
+     return UnknownChannel();
+  LOCK_SCHEDULES_READ;
+  const cEvent *Wanted = NULL;
+  if (const cSchedule *Schedule = Schedules->GetSchedule(c)) {
+     for (const cEvent *Event = Schedule->Events()->First(); Event && !Wanted; Event = Schedule->Events()->Next(Event)) {
+         if (Event->EventID() == EventId)
+            Wanted = Event;
+         }
+     }
+  if (!Wanted)
+     return ApiReply::Error(404, "unknown_event", "there is no such programme");
+  if (Wanted->Title() && *Wanted->Title()) {
+     for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
+         for (const cEvent *Event = Schedule->Events()->First(); Event; Event = Schedule->Events()->Next(Event)) {
+             if (Event != Wanted && Event->EndTime() > Now && Event->Title() && strcasecmp(Event->Title(), Wanted->Title()) == 0)
+                Found.push_back(std::make_pair(Event->StartTime(), cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, MAX_TEXT)).Get()));
+             }
+         }
+     }
+  std::sort(Found.begin(), Found.end());
+  if (Found.size() > MAX_REPEATS)
+     Found.resize(MAX_REPEATS);
+  std::string List;
+  for (size_t i = 0; i < Found.size(); i++)
+      AddTo(List, Found[i].second);
   return ListReply("events", List);
 }
 
@@ -255,7 +324,7 @@ ApiReply cVdrApi::Schedule(const std::string &Channel)
   if (const cSchedule *Schedule = Schedules->GetSchedule(c)) {
      for (const cEvent *Event = Schedule->Events()->First(); Event; Event = Schedule->Events()->Next(Event)) {
          if (Event->EndTime() > Now)
-            AddTo(List, EventJson(Event, true));
+            AddTo(List, EventJson(Event, SIZE_MAX));
          }
      }
   return ListReply("events", List);

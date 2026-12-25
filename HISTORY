@@ -83,3 +83,9 @@ VDR Plugin 'vdrpilot' Revision History
 
 - /api/recordings now tells whether a recording has a Dolby Digital sound track
   ("dolby"). All recordings are read once again for this in the background.
+
+2026-12-25: Version 0.10.0
+
+- /api/epg/now and /api/epg/at/<time> include the beginning of the descriptions if
+  this is requested with ?text=<bytes>.
+- New address /api/epg/repeats/<channel>/<id>: other programmes with the same title.

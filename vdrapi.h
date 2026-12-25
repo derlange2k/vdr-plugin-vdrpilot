@@ -31,8 +31,9 @@ private:
   bool AddFormat(cJson &Json, const cRecording *Recording);
   ApiReply Info(void);
   ApiReply Channels(void);
-  ApiReply PresentEvents(void);
-  ApiReply EventsAt(time_t Time);
+  ApiReply PresentEvents(size_t MaxText);
+  ApiReply EventsAt(time_t Time, size_t MaxText);
+  ApiReply Repeats(const std::string &Channel, uint32_t EventId);
   ApiReply Schedule(const std::string &Channel);
   ApiReply Timers(void);
   ApiReply Recordings(void);

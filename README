@@ -277,8 +277,10 @@ done.
   GET    /api/channels                  Channel list
   GET    /api/epg/now                   Present programme of all channels
   GET    /api/epg/at/<time>             Programme of all channels at this time
-  GET    /api/epg/<channel>             Present and upcoming programmes, the only
-                                        list that includes the descriptions
+  GET    /api/epg/<channel>             Present and upcoming programmes with their
+                                        complete descriptions
+  GET    /api/epg/repeats/<channel>/<id>  Other programmes with the same title, on
+                                        all channels
   GET    /api/timers                    Timers (weekday timers: "repeating")
   POST   /api/timers?channel=&start=&stop=&title=
   DELETE /api/timers/<id>
@@ -290,6 +292,9 @@ done.
   POST   /api/channel/<channel>         Switches to this channel
 
 Example: curl -X POST http://<vdr>:3080/api/key/Menu
+
+The lists of all channels have no descriptions unless the first bytes of them are
+requested, up to 1000 per programme: /api/epg/now?text=300
 
 Recordings have a "width" and "height" in pixels unless they are radio, and "dolby"
 is set if there is a Dolby Digital sound track. This is read once from the beginning
