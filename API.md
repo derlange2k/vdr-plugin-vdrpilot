@@ -240,16 +240,16 @@ All present and upcoming programmes, on any channel, whose title or short text c
 
 | Parameter | Description |
 |---|---|
-| `q` | Required. One or more words, separated by spaces. All of them must occur, in any order and also as part of a word. Upper and lower case and accents don't matter: `muller` finds "Müller". |
+| `q` | Required. One or more words, separated by spaces (`%20`). All of them must occur, in any order and also as part of a word. Upper and lower case and accents don't matter: `muller` finds "Müller". |
 | `descriptions` | Optional. `1` also searches the descriptions. |
 
 ```sh
-curl 'http://vdr:3080/api/search?q=wild+mountains&descriptions=1'
+curl 'http://vdr:3080/api/search?q=wild%20mountains&descriptions=1'
 ```
 
-The reply looks like that of `/api/epg/now`, sorted by start time, with at most 200 programmes and the first 1000 bytes of each description. If there are more, it also contains `"more":true`.
+The reply looks like that of `/api/epg/now`, sorted by start time, with at most 200 programmes and the first 1000 bytes of each description. If there are more, it also contains `"more":true`. Unlike the other lists, it only contains channels that are in VDR's channel list. It is empty if nothing has been found.
 
-Errors: `400 bad_text` if there is nothing to search for
+Errors: `400 bad_text`
 
 ## Timers
 
@@ -408,7 +408,7 @@ Errors: `404 unknown_channel`, `503 cant_switch`
 
 ## Streaming
 
-Streams are HLS (HTTP Live Streaming) with H.264 video in up to five quality levels and AAC stereo sound, one rendition per audio track (at most six). Segments are MPEG-TS. HDR is converted for normal screens (BT.709), also for clips and pictures. (0.16.0)
+Streams are HLS (HTTP Live Streaming) with H.264 video in up to five quality levels and AAC stereo sound, one rendition per audio track (at most six). Segments are MPEG-TS. UHD is reduced to at most 1080 lines. HDR (HLG and PQ) and the colours of BT.2020 are converted for normal screens (BT.709), so a stream is never HDR. (0.16.0)
 
 ### Clients
 
@@ -480,13 +480,13 @@ All pictures are JPEG (`image/jpeg`) with at most 1920×1080 pixels. Common para
 | `width`, `height` | Optional. Size in pixels |
 | `quality` | Optional. 1 to 100, default 80 |
 
-If only one of `width` and `height` is given, the other one follows from the aspect ratio. If both are given, black bars are added where necessary. Without either the original size is used, up to the maximum.
+HDR is converted for normal screens here as well. (0.16.0) If only one of `width` and `height` is given, the other one follows from the aspect ratio. If both are given, black bars are added where necessary. Without either the original size is used, up to the maximum.
 
 ### GET /grab.jpg
 
 The current picture. Without `channel` it is taken from the output device, including menus and replay, like with the SVDRP command `GRAB`. The output device only scales it if both `width` and `height` are given, and then uses exactly this size without black bars.
 
-If there is no output device, or if a channel is given, the plugin receives the channel itself. The picture may then be about two seconds old. The tuner is used with the lowest priority and released 20 s after the last request.
+If there is no output device, or if a channel is given, the plugin receives the channel itself. The picture may then be about two seconds old. The tuner is used with a very low priority and released 20 s after the last request. The first picture may take up to 8 s, or 20 s for encrypted channels.
 
 | Parameter | Description |
 |---|---|
@@ -519,7 +519,7 @@ Errors: `404 unknown_recording`, `404 no_picture` (e.g. radio), `409 changed`, `
 
 A few seconds of a recording as an MP4 file with H.264 video and without sound, for instance as a moving preview. It always has the format 16:9, with black bars if necessary, and 24, 25 or 30 pictures per second. With 960 pixels it needs about 130 KB per second.
 
-The clip is created for every request, one at a time, which takes from a fraction of a second to several seconds. So keep it. It may be shorter than requested at the end of the recording or where the recording was cut.
+The clip is created for every request, one at a time, which takes from a fraction of a second to several seconds. So keep it. It may be shorter than requested at the end of the recording, where the recording was cut, or if the server needs more than 20 s for it.
 
 | Parameter | Description |
 |---|---|
@@ -594,6 +594,7 @@ Errors have a status other than 200 and this body:
 
 | Status | `error` | Meaning |
 |---|---|---|
+| 400 | `bad_text` | There is nothing to search for |
 | 400 | `bad_time` | The time is missing or invalid |
 | 400 | `bad_timer` | A parameter is missing or invalid, or VDR rejects the timer |
 | 404 | `unknown_channel` | No such channel |

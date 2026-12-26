@@ -1,8 +1,9 @@
 This is a "plugin" for the Video Disk Recorder (VDR).
 
-Description:   Live TV (adaptive HLS stream), remote control, programme guide,
-               timers and recordings (also as a stream) for the iOS app
-               "VDR Pilot"
+Description:   Live TV (adaptive HLS stream), remote control, programme guide
+               with search, timers and recordings (also as a stream) for the
+               iOS app "VDR Pilot" and the web app "VDR Pilot Web"
+               (https://github.com/derlange2k/vdrpilot-web)
 License:       GNU General Public License, version 2 or later (see COPYING)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
                (built and tested with the headers of VDR 2.8.4 and FFmpeg 7.1)
@@ -205,18 +206,37 @@ If the TV set only shows a black picture, look for "denied access" in VDR's sysl
 Settings (menu Setup/Plugins/vdrpilot)
 --------------------------------------
 
+  Video encoder             auto: the first one that works, see above
   Number of quality levels  automatic: 4 with a hardware, 3 with a software
                             encoder
   Maximum picture height    automatic: 1080 or 720, respectively
-  Frames per second         automatic: 50 or 25, respectively (50 applies to the
+  Pictures per second       automatic: 50 or 25, respectively (50 applies to the
                             top level and all from 720 lines, otherwise 25)
+  Audio bit rate            128 kbit/s, 64 to 256 are possible
   Segment length            1 s: fast channel switching. 2 s and more: more
                             robust on a bad network, but slower to start
+  Rewind buffer             60 s: how far live TV can be rewound, up to 600 s.
+                            It is kept in memory
+  Simultaneous channels     2: limit for all streams, including recordings
+  Show menus in VDR Pilot   see "Pictures without an output device"
   Priority                  -1 disturbs neither recordings nor the live picture
                             on the TV set. If there is only one tuner and the
                             app reports "no free tuner", set this to 1
                             (setup.conf: vdrpilot.Priority = 1); the stream may
                             then take the tuner away from the TV set.
+  HTTP port                 3080, a change needs a restart of VDR
+
+Without access to the menu, stop VDR and add the settings to setup.conf. All of them
+with their defaults (0 means automatic):
+
+  vdrpilot.Encoder = 0            vdrpilot.WindowSeconds = 60
+  vdrpilot.MaxVariants = 0        vdrpilot.MaxSessions = 2
+  vdrpilot.MaxHeight = 0          vdrpilot.Osd = 0
+  vdrpilot.FullFrameRate = 0      vdrpilot.Priority = -1
+  vdrpilot.AudioKbps = 128        vdrpilot.Port = 3080
+  vdrpilot.SegmentSeconds = 1
+
+MaxHeight: 1 = 576, 2 = 720, 3 = 1080. FullFrameRate: 1 = 25, 2 = 50.
 
 Levels: 1080p 6000, 720p 3500, 576p 2000, 432p 1100, 360p 600 kbit/s. Levels
 above the channel's resolution are left out.
@@ -293,7 +313,8 @@ done.
                                         complete descriptions
   GET    /api/epg/repeats/<channel>/<id>  Other programmes with the same title, on
                                         all channels
-  GET    /api/search?q=                 Search the programmes of all channels
+  GET    /api/search?q=                 Search the programmes of all channels.
+                                        Optional: &descriptions=1
   GET    /api/timers                    Timers (weekday timers: "repeating")
   POST   /api/timers?channel=&start=&stop=&title=
   POST   /api/timers/<id>?newStart=&newStop=&title=&days=&active=
@@ -314,13 +335,14 @@ Recordings have a "width" and "height" in pixels unless they are radio, and "dol
 is set if there is a Dolby Digital sound track. This is read once from the beginning
 of each recording, in the background, and kept in plugins/vdrpilot/formats in VDR's
 cache directory. "scanning" is set in the list as long as some formats are missing.
+"disk" tells the total and the free disk space for recordings.
 
 VDR assigns new ids when it is restarted. DELETE and play therefore accept an
 optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
-More errors: 400 bad_timer, bad_time, 404 unknown_key, unknown_timer,
-unknown_recording, 409 timer_recording, timer_automatic, in_use_timer, in_use_replay, in_use, 503 cant_switch,
-keys_disabled.
+More errors: 400 bad_timer, bad_time, bad_text, 404 unknown_key, unknown_timer,
+unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,
+in_use_replay, in_use, 500 cant_delete, 503 cant_switch, keys_disabled, too_many_keys.
 
 Pictures without an output device
 ---------------------------------
