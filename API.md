@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.13.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.14.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -152,7 +152,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.13.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.14.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -311,10 +311,12 @@ All recordings as a list of [Recordings](#recording).
 ```json
 {"recordings":[
 {"id":12,"name":"Documentaries~Under the Northern Lights","start":1798139700,"duration":5400,"new":true,"width":3840,"height":2160,"dolby":true}
-],"scanning":true}
+],"scanning":true,"disk":{"total":7999376588800,"free":2199023255552}}
 ```
 
 `scanning` is `true` as long as the picture size and sound format of some recordings are still being determined in the background. Load the list again later to get them. The field is missing once all are known.
+
+`disk` tells the disk space for recordings in bytes, `total` and `free`. As in VDR's own menu, deleted recordings that VDR hasn't removed yet count as free. The field is missing if the space can't be determined. (0.14.0)
 
 ### GET /api/recordings/\<id\>
 

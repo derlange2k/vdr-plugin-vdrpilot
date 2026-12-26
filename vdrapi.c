@@ -18,6 +18,7 @@
 #include <vdr/remote.h>
 #include <vdr/sources.h>
 #include <vdr/timers.h>
+#include <vdr/videodir.h>
 #include "osd.h"
 #include "session.h"
 #include <algorithm>
@@ -396,8 +397,21 @@ bool cVdrApi::AddFormat(cJson &Json, const cRecording *Recording)
   return Known;
 }
 
+// The space for recordings, as VDR itself shows it: deleted recordings count as free,
+// because VDR removes them as soon as it needs the space.
+static std::string DiskJson(void)
+{
+  int FreeMB = 0;
+  int UsedMB = 0;
+  cVideoDirectory::VideoDiskSpace(&FreeMB, &UsedMB);
+  if (FreeMB < 0 || UsedMB < 0 || FreeMB + int64_t(UsedMB) == 0)
+     return "";
+  return cJson().Add("total", (FreeMB + int64_t(UsedMB)) * MEGABYTE(1)).Add("free", int64_t(FreeMB) * MEGABYTE(1)).Get();
+}
+
 ApiReply cVdrApi::Recordings(void)
 {
+  std::string Disk = DiskJson(); // has a lock of its own
   std::string List;
   bool Complete = true;
   LOCK_RECORDINGS_READ;
@@ -407,7 +421,11 @@ ApiReply cVdrApi::Recordings(void)
       AddTo(List, j.Get());
       }
   // As long as "scanning" is set, more formats will be available soon.
-  return Reply(cJson().Object("recordings", "[" + List + "]").Flag("scanning", !Complete).Get());
+  cJson j;
+  j.Object("recordings", "[" + List + "]").Flag("scanning", !Complete);
+  if (!Disk.empty())
+     j.Object("disk", Disk);
+  return Reply(j.Get());
 }
 
 static ApiReply UnknownRecording(void)

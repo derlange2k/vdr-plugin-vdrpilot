@@ -107,3 +107,7 @@ VDR Plugin 'vdrpilot' Revision History
   sound, for previews.
 - /recording/<id>/picture.jpg tells the position of the picture in the header
   "X-Position", and accepts it as "position" to get the same picture again.
+
+2026-12-26: Version 0.14.0
+
+- /api/recordings tells the total and the free disk space for recordings.
