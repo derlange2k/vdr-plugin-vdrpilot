@@ -73,6 +73,7 @@ async function main() {
   const tab = (name, title, symbol) => h('a', { href: `#/${name}`, 'data-tab': name }, icon(symbol), h('span', null, title));
   document.body.replaceChildren(
     h('nav', { 'aria-label': 'VDR Pilot' },
+      h('div', { class: 'brand', 'aria-hidden': 'true' }, h('img', { src: 'icons/icon.svg', alt: '', width: 40, height: 40 }), 'VDR Pilot'),
       tab('now', t('Jetzt'), 'tv'), tab('timers', t('Timer'), 'timer'), tab('recordings', t('Aufnahmen'), 'film'),
       tab('remote', t('Remote'), 'remote'), tab('settings', t('Einstellungen'), 'gear')),
     h('main'));

@@ -144,3 +144,7 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Recordings have a "fullName" if VDR has shortened their name, which it does with --vfat
   or --dirnames. The web app shows the full title, or "…" if it isn't known.
+
+2026-12-27: Version 0.20.1
+
+- The web app shows its logo above the navigation in wide windows.
