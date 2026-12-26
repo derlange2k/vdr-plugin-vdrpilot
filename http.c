@@ -435,7 +435,7 @@ HttpServer::Response HttpServer::HandleRecording(const Request &Request, const s
   if (Path[2] == "picture.jpg") {
      std::lock_guard<std::mutex> lock(pictureMutex);
      int64_t position = Number(request.Arg("position"), -1);
-     FramePtr frame = RecordingPicture(files.directory, files.framesPerSecond, position, message);
+     FramePtr frame = RecordingPicture(files.directory, files.framesPerSecond, stopping, position, message);
      if (!frame)
         return Error(404, "no_picture", message);
      const std::string &quality = request.Arg("quality");

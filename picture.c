@@ -8,8 +8,11 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
+#include <chrono>
 #include <random>
 #include <utility>
+#include "logo.h"
 #include "recording.h"
 
 #define IDLE_SECONDS     20 // the tuner is released if nobody has asked for a picture for this long
@@ -23,6 +26,9 @@
 #define MAX_HEIGHT     1080
 #define PICTURE_PRIORITY -50 // give way to recordings, live TV and our own streams
 
+#define LOGO_PICTURES 28             // to find the channel's logo
+#define LOGO_TIMEOUT 5               // seconds
+#define LOGO_SECONDS 6               // it has to stay visible for this long, for a clip
 #define RANDOM_TRIES 4               // to find a picture that isn't black
 #define MIN_BRIGHTNESS 32            // average, black is 16
 #define MAX_BYTES (16 * 1024 * 1024) // a key frame should have been found by then
@@ -367,7 +373,64 @@ static int64_t ToMs(int64_t Time)
   return (Time + 89) / 90;
 }
 
-FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, int64_t &Position, std::string &Error)
+static FramePtr ToLogoSize(const AVFrame *Frame)
+{
+  char chain[64];
+  snprintf(chain, sizeof(chain), "scale=%d:%d:flags=area,format=gray", LogoFinder::WIDTH, LogoFinder::HEIGHT);
+  std::string e;
+  return Filter(Frame, chain, e);
+}
+
+// Looks for a picture in the middle part that shows the channel's logo and is followed
+// by others that do. Returns the time of its key frame, or -1.
+static int64_t FindLogo(RecordingReader &Reader, std::mt19937 &Generator, const std::atomic<bool> &Stop)
+{
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(LOGO_TIMEOUT);
+  auto expired = [&] { return Stop || std::chrono::steady_clock::now() > deadline; };
+  std::uniform_real_distribution<double> jitter(0, 1);
+  std::string e;
+  LogoFinder finder;
+  std::vector<int64_t> times;
+  std::vector<int> brightness;
+  // Not in chronological order, so that they are spread if there isn't enough time for all.
+  for (int i = 0; i < LOGO_PICTURES && !expired(); i++) {
+      double part = (i * 11 % LOGO_PICTURES + jitter(Generator)) / LOGO_PICTURES;
+      int64_t t = Reader.Seek(int64_t(Reader.Length() * (0.08 + 0.84 * part)));
+      if (t < 0 || std::find(times.begin(), times.end(), t) != times.end())
+         continue;
+      FramePtr f = NextKeyFrame(Reader, e);
+      FramePtr gray = f ? ToLogoSize(f.get()) : FramePtr();
+      if (!gray) {
+         if (times.empty() && i >= RANDOM_TRIES)
+            return -1; // no picture at all, for instance radio
+         continue;
+         }
+      finder.Add(gray->data[0], gray->linesize[0]);
+      times.push_back(t);
+      brightness.push_back(Brightness(f.get()));
+      }
+  if (!finder.Find())
+     return -1;
+  std::vector<int> candidates;
+  for (int i = 0; i < finder.Pictures(); i++) {
+      if (times[i] >= Reader.Length() * 0.25 && times[i] <= Reader.Length() * 0.75 && brightness[i] >= MIN_BRIGHTNESS && finder.Shows(i))
+         candidates.push_back(i);
+      }
+  std::shuffle(candidates.begin(), candidates.end(), Generator);
+  for (int i : candidates) {
+      if (expired())
+         break;
+      if (Reader.Seek(times[i] + LOGO_SECONDS * 90000) < 0)
+         continue;
+      FramePtr f = NextKeyFrame(Reader, e);
+      FramePtr gray = f ? ToLogoSize(f.get()) : FramePtr();
+      if (gray && finder.Shows(gray->data[0], gray->linesize[0]))
+         return times[i];
+      }
+  return candidates.empty() ? -1 : times[candidates[0]];
+}
+
+FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, const std::atomic<bool> &Stop, int64_t &Position, std::string &Error)
 {
   RecordingReader reader(Directory, FramesPerSecond);
   FramePtr best;
@@ -384,6 +447,15 @@ FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, 
      return best;
      }
   std::mt19937 generator{ std::random_device()() };
+  int64_t logo = FindLogo(reader, generator, Stop);
+  if (logo >= 0) {
+     int64_t t = reader.Seek(logo);
+     best = NextKeyFrame(reader, Error);
+     if (best) {
+        Position = ToMs(t);
+        return best;
+        }
+     }
   std::uniform_real_distribution<double> position(0.3, 0.7);
   int brightness = -1;
   std::string e;

@@ -111,3 +111,8 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-26: Version 0.14.0
 
 - /api/recordings tells the total and the free disk space for recordings.
+
+2026-12-26: Version 0.15.0
+
+- /recording/<id>/picture.jpg avoids commercials by looking for a picture that shows the
+  channel's logo. A clip from this position shows it as well.

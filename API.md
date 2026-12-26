@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.14.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.15.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -152,7 +152,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.14.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.15.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -483,7 +483,9 @@ Errors: `404 no_channel`, `404 unknown_channel`, `501 no_encoder`, `503 no_tuner
 
 ### GET /recording/\<id\>/picture.jpg
 
-A random picture from the middle part of a recording, avoiding black ones. Every request without `position` returns another one, so keep it if it is to stay the same.
+A random picture from the middle part of a recording, avoiding commercials and black pictures. Every request without `position` returns another one, so keep it if it is to stay the same.
+
+To avoid commercials, the plugin looks for the channel's logo, which isn't shown during them: an outline in one of the corners that is at the same place in most of up to 28 pictures from the whole recording. The returned picture shows this logo, and so does the one six seconds later, if possible, so that a clip from there doesn't run into the commercials. This usually takes a second or two, at most about five. Without a logo any picture may be returned. (0.15.0)
 
 The reply has a header `X-Position` with the position of the picture in milliseconds from the beginning of the recording. (0.13.0)
 

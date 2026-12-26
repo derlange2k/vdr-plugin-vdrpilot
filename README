@@ -234,7 +234,8 @@ in detail.
   /recording/<id>/index.m3u8  Recording with this id from /api/recordings (see
                               below). Optional: ?start=<start time>
   /recording/<id>/picture.jpg A random picture from the middle part of this
-                              recording, avoiding black ones. Optional:
+                              recording. It shows the channel's logo, if there is
+                              one, to avoid commercials. Optional:
                               ?width=1280&height=720&quality=80&start=<start time>
                               Pictures have at most 1920x1080 pixels. The reply's
                               header X-Position tells the position in ms; with

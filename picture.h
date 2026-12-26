@@ -26,8 +26,9 @@ void LimitPictureSize(int &Width, int &Height);
 bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Height, int Quality, std::string &Jpeg, std::string &Error);
 
 // Decodes a picture of a recording at or before the given position in ms, or from a
-// random one in the middle part if it is negative. Returns the actual position.
-FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, int64_t &Position, std::string &Error);
+// random one in the middle part if it is negative. The latter shows the channel's logo,
+// if there is one, to avoid commercials. Returns the actual position.
+FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, const std::atomic<bool> &Stop, int64_t &Position, std::string &Error);
 
 // Creates a short H.264 video without sound as an MP4 file. It begins with the picture
 // that RecordingPicture() returns for the same position.
