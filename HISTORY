@@ -95,3 +95,8 @@ VDR Plugin 'vdrpilot' Revision History
 - New address POST /api/timers/<id>: changes the times, title, weekdays or state of a
   timer. While it is recording, only the end can be changed.
 - /api/timers now tells the weekdays and the next recording of repeating timers.
+
+2026-12-26: Version 0.12.0
+
+- /api/channels tells the group of each channel, taken from the group separators in
+  VDR's channel list.

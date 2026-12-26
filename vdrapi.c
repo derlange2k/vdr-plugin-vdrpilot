@@ -111,7 +111,7 @@ static ApiReply ListReply(const char *Name, const std::string &List)
   return Reply("{\"" + std::string(Name) + "\":[" + List + "]}");
 }
 
-static std::string ChannelJson(const cChannel *Channel)
+static std::string ChannelJson(const cChannel *Channel, const char *Group = NULL)
 {
   return cJson().Add("number", Channel->Number())
                 .Add("id", *Channel->GetChannelID().ToString())
@@ -121,6 +121,7 @@ static std::string ChannelJson(const cChannel *Channel)
                 .Add("source", *cSource::ToString(Channel->Source()))
                 .Flag("radio", !Channel->Vpid())
                 .Flag("encrypted", Channel->Ca() >= CA_ENCRYPTED_MIN)
+                .Add("group", Group)
                 .Get();
 }
 
@@ -245,10 +246,13 @@ ApiReply cVdrApi::Info(void)
 ApiReply cVdrApi::Channels(void)
 {
   std::string List;
+  const char *Group = NULL;
   LOCK_CHANNELS_READ;
   for (const cChannel *Channel = Channels->First(); Channel; Channel = Channels->Next(Channel)) {
       if (!Channel->GroupSep())
-         AddTo(List, ChannelJson(Channel));
+         AddTo(List, ChannelJson(Channel, Group));
+      else if (*Channel->Name()) // one without a name only sets the next channel number
+         Group = Channel->Name();
       }
   return ListReply("channels", List);
 }

@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.11.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.12.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -96,6 +96,7 @@ Two more checks protect against web pages that try to control VDR:
 | `source` | string | Source, e.g. `S19.2E`, `C`, `T` |
 | `radio` | `true`, optional | The channel has no picture |
 | `encrypted` | `true`, optional | The channel is encrypted. VDR may still be able to decrypt it. |
+| `group` | string, optional | Name of the channel group, only in `/api/channels`. Missing for channels above the first group separator. (0.12.0) |
 
 ### Event
 
@@ -150,7 +151,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.11.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.12.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -165,12 +166,12 @@ curl http://vdr:3080/api/info
 
 ### GET /api/channels
 
-All channels in the order of VDR's channel list, without group separators.
+All channels in the order of VDR's channel list. Group separators aren't listed themselves, but as `group` of the channels below them. The same name may occur more than once.
 
 ```json
 {"channels":[
-{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"},
-{"number":2,"id":"S19.2E-1-1011-11110","name":"ZDF HD","provider":"ZDFvision","source":"S19.2E"}
+{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E","group":"Main channels"},
+{"number":2,"id":"S19.2E-1-1011-11110","name":"ZDF HD","provider":"ZDFvision","source":"S19.2E","group":"Main channels"}
 ]}
 ```
 
