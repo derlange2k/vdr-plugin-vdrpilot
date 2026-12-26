@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.18.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.19.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -153,7 +153,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.18.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.19.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -639,7 +639,7 @@ A reverse proxy may reply with errors of its own, which don't have this format.
 
 The plugin sends no CORS headers and rejects all requests with an `Origin` header, unless they come from a page it has delivered itself. (0.18.0)
 
-With the option `--web=<directory>` the plugin delivers the files in this directory: `/` is `index.html`, all other addresses that aren't used by the interface are files. Hidden files and unknown file types are left out. A page counts as its own if the host in `Origin` is the same as in `Host` or `X-Forwarded-Host` and is an IP address, a local name or a name allowed with `--host`. Pages are sent with a `Content-Security-Policy` that only allows scripts and styles from the same host, and with an `ETag`.
+The web app is installed with the plugin (0.19.0). The option `--web=<directory>` replaces it by the files in another directory, `--web=off` switches it off. `/` is `index.html`, all other addresses that aren't used by the interface are files. Hidden files and unknown file types are left out. A page counts as its own if the host in `Origin` is the same as in `Host` or `X-Forwarded-Host` and is an IP address, a local name or a name allowed with `--host`. Pages are sent with a `Content-Security-Policy` that only allows scripts and styles from the same host, and with an `ETag`.
 
 Alternatively, a web server delivers the pages and passes on the requests to the plugin without the `Origin` header. Such a server must check by itself that requests come from its own pages. Otherwise any web page could control VDR through it.
 

@@ -19,6 +19,7 @@ PKGCFG = $(if $(VDRDIR),$(shell $(PKG_CONFIG) --variable=$(1) $(VDRDIR)/vdr.pc),
 LIBDIR = $(call PKGCFG,libdir)
 LOCDIR = $(call PKGCFG,locdir)
 PLGCFG = $(call PKGCFG,plgcfg)
+RESDIR = $(call PKGCFG,resdir)
 #
 TMPDIR ?= /tmp
 
@@ -129,7 +130,16 @@ pilot-test: test/pilot-test.c $(COREOBJS)
 install-lib: $(SOFILE)
 	install -D $^ $(DESTDIR)$(LIBDIR)/$^.$(APIVERSION)
 
-install: install-lib install-i18n
+# The web app, delivered by the plugin itself:
+WEBDIR = $(DESTDIR)$(RESDIR)/plugins/$(PLUGIN)/web
+
+install-web:
+	rm -rf $(WEBDIR)
+	cd web && find . -type f ! -name '.*' -exec install -D -m644 {} $(abspath $(WEBDIR))/{} \;
+
+install: install-lib install-i18n install-web
+
+.PHONY: install-web
 
 dist: $(I18Npo) clean
 	@-rm -rf $(TMPDIR)/$(ARCHIVE)

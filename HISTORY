@@ -132,3 +132,10 @@ VDR Plugin 'vdrpilot' Revision History
 - New option --web=DIR: the plugin delivers the web app VDR Pilot Web by itself, so
   neither a web server nor special rules for a reverse proxy are needed. Only these
   pages may control VDR, all others are still rejected.
+
+2026-12-26: Version 0.19.0
+
+- The web app is part of the plugin now. "make install" installs it, and it is
+  available at http://<vdr>:3080/ without any option. --web=DIR is only needed for your
+  own version, --web=off switches it off. If you have used --web with a copy of the
+  repository vdrpilot-web, remove this option.

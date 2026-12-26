@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.18.0";
+static const char *VERSION        = "0.19.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -85,6 +85,7 @@ PilotConfig cPilotSetup::Config(const char *Device) const
 class cPluginVdrpilot : public cPlugin {
 private:
   cString device;
+  std::string webDirectory;
   cVdrSourceFactory factory;
   SessionManager manager;
   PictureGrabber grabber;
@@ -193,8 +194,8 @@ const char *cPluginVdrpilot::CommandLineHelp(void)
          "                           (default: the first one that works)\n"
          "  -H NAME,  --host=NAME    also accept requests to this host name, may be\n"
          "                           given several times (see README, Access)\n"
-         "  -w DIR,   --web=DIR      deliver the web app in this directory\n"
-         "                           (default: none)\n";
+         "  -w DIR,   --web=DIR      deliver the web app in this directory instead of the\n"
+         "                           installed one, or none with --web=off\n";
 }
 
 bool cPluginVdrpilot::ProcessArgs(int argc, char *argv[])
@@ -212,7 +213,7 @@ bool cPluginVdrpilot::ProcessArgs(int argc, char *argv[])
         else if (c == 'H')
            server.AddHostName(optarg);
         else if (c == 'w')
-           server.SetWebDirectory(optarg);
+           webDirectory = optarg;
         else
            return false;
         }
@@ -249,6 +250,12 @@ bool cPluginVdrpilot::Start(void)
      isyslog("vdrpilot: %s: %s, so live TV is for private networks only and remote control as defined in svdrphosts.conf", *FileName, strerror(errno));
   if (const char *Directory = CacheDirectory(PLUGIN_NAME_I18N))
      api.SetCacheDirectory(Directory);
+  if (webDirectory.empty()) {
+     if (const char *Directory = ResourceDirectory(PLUGIN_NAME_I18N))
+        webDirectory = std::string(Directory) + "/web";
+     }
+  if (webDirectory != "off")
+     server.SetWebDirectory(webDirectory);
   ApplySetup();
   manager.Start();
   // Testing the encoders may take a few seconds, so don't delay VDR's start:

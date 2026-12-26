@@ -2,8 +2,9 @@ This is a "plugin" for the Video Disk Recorder (VDR).
 
 Description:   Live TV (adaptive HLS stream), remote control, programme guide
                with search, timers and recordings (also as a stream) for the
-               iOS app "VDR Pilot" and the web app VDR Pilot Web
-License:       GNU General Public License, version 2 or later (see COPYING)
+               iOS app "VDR Pilot" and for browsers (web app included)
+License:       GNU General Public License, version 2 or later (see COPYING);
+               includes hls.js 1.7.5, Apache License 2.0 (see web/vendor)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
                (built and tested with the headers of VDR 2.8.4 and FFmpeg 7.1)
 
@@ -86,28 +87,33 @@ option --host:
 Web app
 -------
 
-The plugin can deliver the web app VDR Pilot Web, which has the same features as the
-iOS app, for browsers on computers, phones and tablets. It is a project of its own.
-Neither a web server nor anything else is needed for it:
-
-  git clone https://github.com/derlange2k/vdrpilot-web.git /opt/vdrpilot-web
-  vdr -P "vdrpilot --web=/opt/vdrpilot-web"
-
-Then open http://<vdr>:3080/ in the browser. The user that runs VDR must be able to
-read the files. The syslog tells at VDR's start whether they were found. After an
-update with "git pull" just reload the page, VDR needn't be restarted.
+The plugin delivers a web app with the same features as the iOS app, for browsers on
+computers, phones and tablets. Just open http://<vdr>:3080/. Nothing else is needed, no
+web server and no files from elsewhere. It is in English, German, Spanish, French and
+Italian, depending on the browser. Browsers without H.264 and AAC, such as some builds
+of Chromium, can't play the streams.
 
 - The address of the device with the browser must be allowed, see "Access". Without
   vdrpilothosts.conf, it has to be in VDR's svdrphosts.conf.
 - Only the pages delivered by the plugin itself may control VDR. It recognizes them by
   the host name, which must be the same as that of the request and one of the known
   names listed above. All other web pages are still rejected.
-- Behind a reverse proxy, start the plugin with its public name as well:
+- Behind a reverse proxy, start the plugin with its public name:
 
-    vdr -P "vdrpilot --web=/opt/vdrpilot-web --host=vdr.example.com"
+    vdr -P "vdrpilot --host=vdr.example.com"
 
   The proxy has to tell the name the browser has used in the header X-Forwarded-Host.
   Apache does so by itself, nginx needs the line in the example below.
+
+"make install" copies the files from web/ to plugins/vdrpilot/web in VDR's resource
+directory, which is /usr/share/vdr/plugins/vdrpilot/web on Debian/Ubuntu. The syslog
+tells at VDR's start whether they were found. Use --web=DIR to deliver your own version
+in another directory, or --web=off for none.
+
+In the player, the space bar pauses, the up and down keys change the channel, left and
+right skip 10 s back and 30 s ahead in a recording, and Esc closes it. AirPlay is only
+available in Safari. With HTTPS, the app can be installed to the home screen in all
+browsers.
 
 Reverse proxy (HTTPS and login)
 -------------------------------
@@ -416,6 +422,16 @@ Test without VDR
   ./pilot-test recording.ts      then http://127.0.0.1:3080/live/1/index.m3u8
   ./pilot-test -r /video/Name/2026-12-24.20.15.1-0.rec -F 25
                                  then http://127.0.0.1:3080/recording/1/index.m3u8
+
+For the web app, there is a pretended VDR with sample data. The app is plain HTML, CSS
+and JavaScript without a build step, so just reload the page after a change. The
+German texts are the keys of the translations in web/locales.
+
+  python3 test/mock_vdr.py       then http://127.0.0.1:3999/
+  python3 test/test_web.py       checks the translations
+
+To install only changes of the web app, use "make install-web". VDR needn't be
+restarted then.
 
 Not included: subtitles, teletext, Dolby multichannel sound (converted to
 stereo), IPv6.
