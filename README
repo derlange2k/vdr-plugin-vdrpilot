@@ -19,6 +19,9 @@ Picture in Picture. The stream is adaptive: the device switches between the
 levels by itself, depending on the network. All levels share the same timeline
 and start every segment with a keyframe, so switching is seamless.
 
+UHD channels are reduced to at most 1080 lines. HDR (HLG and PQ) and the wide colors
+of UHD are converted for normal screens, so the streams themselves are never HDR.
+
 Segments are kept in memory only, nothing is written to disk. Several devices
 watching the same channel share the tuner and the encoder.
 

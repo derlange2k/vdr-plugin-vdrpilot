@@ -116,3 +116,8 @@ VDR Plugin 'vdrpilot' Revision History
 
 - /recording/<id>/picture.jpg avoids commercials by looking for a picture that shows the
   channel's logo. A clip from this position shows it as well.
+
+2026-12-26: Version 0.16.0
+
+- UHD channels and recordings with HDR (HLG or PQ) or BT.2020 colors are converted for
+  normal screens. They looked pale before, in streams, clips and pictures.

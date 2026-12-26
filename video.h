@@ -11,6 +11,7 @@
 #include <functional>
 #include <vector>
 #include "avcompat.h"
+#include "hdr.h"
 #include "pilotconfig.h"
 
 #define TIMEBASE_90K (AVRational{ 1, 90000 })
@@ -70,6 +71,7 @@ private:
   int width = 0, height = 0, format = -1, colorspace = -1, range = -1;
   AVRational sar = { 0, 1 };
   int64_t nextStart; // where a new graph has to start or continue, 90 kHz
+  HdrConverter hdr;
   FramePtr filtered;
   PacketPtr packet;
   bool BuildGraph(const AVFrame *Frame);

@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.15.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.16.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -152,7 +152,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.15.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.16.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -390,7 +390,7 @@ Errors: `404 unknown_channel`, `503 cant_switch`
 
 ## Streaming
 
-Streams are HLS (HTTP Live Streaming) with H.264 video in up to five quality levels and AAC stereo sound, one rendition per audio track (at most six). Segments are MPEG-TS.
+Streams are HLS (HTTP Live Streaming) with H.264 video in up to five quality levels and AAC stereo sound, one rendition per audio track (at most six). Segments are MPEG-TS. HDR is converted for normal screens (BT.709), also for clips and pictures. (0.16.0)
 
 ### Clients
 

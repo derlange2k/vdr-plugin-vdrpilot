@@ -12,6 +12,7 @@
 #include <chrono>
 #include <random>
 #include <utility>
+#include "hdr.h"
 #include "logo.h"
 #include "recording.h"
 
@@ -158,6 +159,15 @@ void LimitPictureSize(int &Width, int &Height)
 
 bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Height, int Quality, std::string &Jpeg, std::string &Error)
 {
+  FramePtr converted;
+  if (Frame && HdrConverter::Needed(Frame)) {
+     converted = HdrConverter().Convert(Frame);
+     if (!converted) {
+        Error = "out of memory";
+        return false;
+        }
+     Frame = converted.get();
+     }
   double aspect = 16.0 / 9;
   if (Frame) {
      aspect = double(Frame->width) / Frame->height;

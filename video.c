@@ -286,6 +286,15 @@ bool VideoPipeline::Drain(void)
 
 bool VideoPipeline::Push(AVFrame *Frame)
 {
+  FramePtr converted;
+  if (HdrConverter::Needed(Frame)) {
+     converted = hdr.Convert(Frame);
+     if (!converted) {
+        error = "out of memory";
+        return false;
+        }
+     Frame = converted.get();
+     }
   // Stations switch between 4:3 and 16:9, or even the resolution, at any time.
   if (!graph || Frame->width != width || Frame->height != height || Frame->format != format
      || av_cmp_q(Frame->sample_aspect_ratio, sar) || Frame->colorspace != colorspace || Frame->color_range != range) {
