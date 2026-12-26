@@ -7,6 +7,7 @@
 #ifndef __VDRPILOT_PICTURE_H
 #define __VDRPILOT_PICTURE_H
 
+#include <atomic>
 #include <functional>
 #include "session.h"
 
@@ -24,8 +25,13 @@ void LimitPictureSize(int &Width, int &Height);
 // Creates a JPEG picture. Both Frame and Osd may be NULL.
 bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Height, int Quality, std::string &Jpeg, std::string &Error);
 
-// Decodes a picture from a random position in the middle part of a recording.
-FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, std::string &Error);
+// Decodes a picture of a recording at or before the given position in ms, or from a
+// random one in the middle part if it is negative. Returns the actual position.
+FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, int64_t &Position, std::string &Error);
+
+// Creates a short H.264 video without sound as an MP4 file. It begins with the picture
+// that RecordingPicture() returns for the same position.
+bool RecordingClip(const std::string &Directory, double FramesPerSecond, int64_t Position, int Seconds, int Width, const VideoEncoder &Encoder, const std::atomic<bool> &Stop, std::string &Mp4, std::string &Error);
 
 // Receives the current channel for as long as somebody asks for pictures. It
 // does so with the lowest priority, and only decodes the key frames.

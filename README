@@ -236,7 +236,12 @@ in detail.
   /recording/<id>/picture.jpg A random picture from the middle part of this
                               recording, avoiding black ones. Optional:
                               ?width=1280&height=720&quality=80&start=<start time>
-                              Pictures have at most 1920x1080 pixels.
+                              Pictures have at most 1920x1080 pixels. The reply's
+                              header X-Position tells the position in ms; with
+                              &position=<ms> the picture is taken from there.
+  /recording/<id>/clip.mp4    A few seconds of this recording as H.264 video
+                              without sound. Optional:
+                              ?position=<ms>&seconds=5&width=640&start=<start time>
   /s/<stream>/index.m3u8      A running stream by its random id, as found in the
                               playlists above
   /stop                       Stops this device's stream immediately

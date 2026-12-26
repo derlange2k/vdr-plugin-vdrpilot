@@ -100,3 +100,10 @@ VDR Plugin 'vdrpilot' Revision History
 
 - /api/channels tells the group of each channel, taken from the group separators in
   VDR's channel list.
+
+2026-12-26: Version 0.13.0
+
+- /recording/<id>/clip.mp4 returns a few seconds of a recording as a small video without
+  sound, for previews.
+- /recording/<id>/picture.jpg tells the position of the picture in the header
+  "X-Position", and accepts it as "position" to get the same picture again.

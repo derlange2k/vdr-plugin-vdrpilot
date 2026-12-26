@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.12.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.13.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -73,6 +73,7 @@ Two more checks protect against web pages that try to control VDR:
 | GET | [`/live/<channel>/index.m3u8`](#get-livechannelindexm3u8) | Live TV as an HLS stream | 0.1.0 |
 | GET | [`/recording/<id>/index.m3u8`](#get-recordingidindexm3u8) | Recording as an HLS stream | 0.5.0 |
 | GET | [`/recording/<id>/picture.jpg`](#get-recordingidpicturejpg) | Picture from a recording | 0.7.0 |
+| GET | [`/recording/<id>/clip.mp4`](#get-recordingidclipmp4) | Short video without sound from a recording | 0.13.0 |
 | GET | [`/s/<stream>/…`](#get-sstream) | Playlists and segments of a running stream | 0.1.0, `index.m3u8` 0.8.0 |
 | GET | [`/stop`](#get-stop) | End this client's stream | 0.1.0 |
 | GET | [`/grab.jpg`](#get-grabjpg) | Current picture including the menu | 0.2.0 |
@@ -151,7 +152,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.12.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.13.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -480,12 +481,34 @@ Errors: `404 no_channel`, `404 unknown_channel`, `501 no_encoder`, `503 no_tuner
 
 ### GET /recording/\<id\>/picture.jpg
 
-A random picture from the middle part of a recording, avoiding black ones. Every request returns another one, so keep it if it is to stay the same.
+A random picture from the middle part of a recording, avoiding black ones. Every request without `position` returns another one, so keep it if it is to stay the same.
+
+The reply has a header `X-Position` with the position of the picture in milliseconds from the beginning of the recording. (0.13.0)
 
 | Parameter | Description |
 |---|---|
 | `width`, `height`, `quality` | See above |
+| `position` | Optional. Milliseconds from the beginning. Returns the key frame at or before this position. With the value of `X-Position` it is the same picture again. (0.13.0) |
 | `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
+
+Errors: `404 unknown_recording`, `404 no_picture` (e.g. radio), `409 changed`, `501 old_format`, `501 no_encoder`
+
+### GET /recording/\<id\>/clip.mp4
+
+A few seconds of a recording as an MP4 file with H.264 video and without sound, for instance as a moving preview. It always has the format 16:9, with black bars if necessary, and 24, 25 or 30 pictures per second. With 960 pixels it needs about 130 KB per second.
+
+The clip is created for every request, one at a time, which takes from a fraction of a second to several seconds. So keep it. It may be shorter than requested at the end of the recording or where the recording was cut.
+
+| Parameter | Description |
+|---|---|
+| `position` | Milliseconds from the beginning, default 0. The clip starts with the key frame at or before this position, so with the value of `X-Position` it starts with that picture. |
+| `seconds` | 1 to 10, default 5 |
+| `width` | 160 to 1280, default 640 |
+| `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
+
+```sh
+curl -o clip.mp4 'http://vdr:3080/recording/1/clip.mp4?position=1800000&width=960'
+```
 
 Errors: `404 unknown_recording`, `404 no_picture` (e.g. radio), `409 changed`, `501 old_format`, `501 no_encoder`
 

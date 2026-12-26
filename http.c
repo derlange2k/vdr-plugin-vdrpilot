@@ -8,6 +8,7 @@
  *   GET /s/<session>/<rendition>.m3u8              playlist of one quality level or audio track
  *   GET /s/<session>/<rendition>/<n>.ts            media segment
  *   GET /grab.jpg[?width=&height=&quality=&channel=] picture of the current channel and menu
+ *   GET /recording/<id>/index.m3u8, picture.jpg, clip.mp4  a recording, see API.md
  *   GET /stop[?client=<id>]                        ends the client's stream
  *   GET /status                                    codecs and running streams
  *   GET, POST, DELETE /api/...                     controls VDR, see vdrapi.c
@@ -344,8 +345,8 @@ void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
             }
         std::string cache = response.maxAge ? "max-age=" + std::to_string(response.maxAge) : "no-store";
         char s[512];
-        int n = snprintf(s, sizeof(s), "HTTP/1.1 %d %s\r\nServer: vdrpilot\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: %s\r\nConnection: %s\r\n\r\n",
-                         response.status, text, response.type.c_str(), size, cache.c_str(), request.keepAlive ? "keep-alive" : "close");
+        int n = snprintf(s, sizeof(s), "HTTP/1.1 %d %s\r\nServer: vdrpilot\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: %s\r\n%sConnection: %s\r\n\r\n",
+                         response.status, text, response.type.c_str(), size, cache.c_str(), response.header.c_str(), request.keepAlive ? "keep-alive" : "close");
         go = SendAll(Socket, s, n) && (request.method == "HEAD" || SendAll(Socket, data, size)) && request.keepAlive;
         }
   std::lock_guard<std::mutex> lock(mutex);
@@ -410,6 +411,12 @@ HttpServer::Response HttpServer::HandleApi(const Request &Request, const std::ve
   return r;
 }
 
+// An optional argument that must not be negative.
+static int64_t Number(const std::string &Value, int64_t Default)
+{
+  return Value.empty() ? Default : std::max(0LL, strtoll(Value.c_str(), NULL, 10));
+}
+
 static const char *PlaylistType = "application/vnd.apple.mpegurl";
 
 HttpServer::Response HttpServer::HandleRecording(const Request &Request, const std::vector<std::string> &Path)
@@ -427,13 +434,27 @@ HttpServer::Response HttpServer::HandleRecording(const Request &Request, const s
   std::string message;
   if (Path[2] == "picture.jpg") {
      std::lock_guard<std::mutex> lock(pictureMutex);
-     FramePtr frame = RecordingPicture(files.directory, files.framesPerSecond, message);
+     int64_t position = Number(request.Arg("position"), -1);
+     FramePtr frame = RecordingPicture(files.directory, files.framesPerSecond, position, message);
      if (!frame)
         return Error(404, "no_picture", message);
      const std::string &quality = request.Arg("quality");
      if (!RenderPicture(frame.get(), NULL, atoi(request.Arg("width").c_str()), atoi(request.Arg("height").c_str()), quality.empty() ? 80 : atoi(quality.c_str()), r.body, message))
         return Error(501, "no_encoder", message);
      r.type = "image/jpeg";
+     r.header = "X-Position: " + std::to_string(position) + "\r\n";
+     return r;
+     }
+  if (Path[2] == "clip.mp4") {
+     std::shared_ptr<const CodecReport> codecs = manager.Codecs();
+     if (codecs->video.name.empty() || !codecs->missingFilters.empty())
+        return Error(501, "no_encoder", "there is no H.264 encoder, see /status");
+     std::lock_guard<std::mutex> lock(clipMutex);
+     int seconds = int(std::min<int64_t>(std::max<int64_t>(Number(request.Arg("seconds"), 5), 1), 10));
+     int width = int(std::min<int64_t>(Number(request.Arg("width"), 640), 1280));
+     if (stopping || !RecordingClip(files.directory, files.framesPerSecond, Number(request.Arg("position"), 0), seconds, width, codecs->video, stopping, r.body, message))
+        return Error(404, "no_picture", message);
+     r.type = "video/mp4";
      return r;
      }
   int status = 500;
@@ -504,7 +525,7 @@ HttpServer::Response HttpServer::Handle(const Request &Request)
      r.body = session->MasterPlaylist("../../s/" + session->id + "/");
      return r;
      }
-  if (path.size() == 3 && path[0] == "recording" && (path[2] == "index.m3u8" || path[2] == "picture.jpg") && api)
+  if (path.size() == 3 && path[0] == "recording" && (path[2] == "index.m3u8" || path[2] == "picture.jpg" || path[2] == "clip.mp4") && api)
      return HandleRecording(Request, path);
   if (path.size() >= 3 && path[0] == "s") {
      std::shared_ptr<Session> session = manager.Find(path[1]);

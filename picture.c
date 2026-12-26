@@ -7,6 +7,7 @@
 #include "picture.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <random>
 #include <utility>
 #include "recording.h"
@@ -25,6 +26,11 @@
 #define RANDOM_TRIES 4               // to find a picture that isn't black
 #define MIN_BRIGHTNESS 32            // average, black is 16
 #define MAX_BYTES (16 * 1024 * 1024) // a key frame should have been found by then
+
+#define MAX_CLIP_BYTES (64 * 1024 * 1024)
+#define CLIP_TIMEOUT 20              // seconds, then the clip gets shorter
+#define CLIP_THREADS 4
+#define CLIP_BITS_PER_PIXEL 0.09
 
 // --- Rendering -------------------------------------------------------------
 
@@ -243,7 +249,7 @@ bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Hei
 
 // --- Decoding key frames ---------------------------------------------------
 
-static CodecPtr OpenDecoder(const AVCodecParameters *Parameters, std::string &Error)
+static CodecPtr OpenDecoder(const AVCodecParameters *Parameters, std::string &Error, int Threads = 1)
 {
   const AVCodec *codec = avcodec_find_decoder(Parameters->codec_id);
   if (!codec) {
@@ -252,7 +258,7 @@ static CodecPtr OpenDecoder(const AVCodecParameters *Parameters, std::string &Er
      }
   CodecPtr decoder(avcodec_alloc_context3(codec));
   avcodec_parameters_to_context(decoder.get(), Parameters);
-  decoder->thread_count = 1; // more would only delay the picture
+  decoder->thread_count = Threads; // more than one delay the picture
   decoder->flags |= AV_CODEC_FLAG_OUTPUT_CORRUPT;
   decoder->log_level_offset = AV_LOG_DEBUG - AV_LOG_ERROR;
   if (avcodec_open2(decoder.get(), codec, NULL) < 0) {
@@ -355,18 +361,35 @@ static int Brightness(const AVFrame *Frame)
   return n ? int(sum / n) : 0;
 }
 
-FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, std::string &Error)
+// Rounded up, because RecordingReader::Seek() goes back to the previous key frame.
+static int64_t ToMs(int64_t Time)
+{
+  return (Time + 89) / 90;
+}
+
+FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, int64_t &Position, std::string &Error)
 {
   RecordingReader reader(Directory, FramesPerSecond);
   FramePtr best;
   if (!reader.Load(Error))
      return best;
+  if (Position >= 0) {
+     int64_t t = reader.Seek(std::min(Position, reader.Length() / 90) * 90);
+     if (t < 0)
+        Error = "can't read the recording";
+     else {
+        Position = ToMs(t);
+        best = NextKeyFrame(reader, Error);
+        }
+     return best;
+     }
   std::mt19937 generator{ std::random_device()() };
   std::uniform_real_distribution<double> position(0.3, 0.7);
   int brightness = -1;
   std::string e;
   for (int i = 0; i < RANDOM_TRIES && brightness < MIN_BRIGHTNESS; i++) {
-      if (reader.Seek(int64_t(reader.Length() * position(generator))) < 0) {
+      int64_t t = reader.Seek(int64_t(reader.Length() * position(generator)));
+      if (t < 0) {
          e = "can't read the recording";
          continue;
          }
@@ -375,11 +398,204 @@ FramePtr RecordingPicture(const std::string &Directory, double FramesPerSecond, 
       if (b > brightness) {
          brightness = b;
          best = std::move(f);
+         Position = ToMs(t);
          }
       }
   if (!best)
      Error = e;
   return best;
+}
+
+// --- Clips -----------------------------------------------------------------
+
+// Writes H.264 packets to an MP4 file in memory.
+class ClipWriter {
+private:
+  AVFormatContext *muxer = NULL;
+  bool failed = false;
+  // The muxer needs the parameter sets, which not all encoders provide separately.
+  static std::string ParameterSets(const AVPacket *Packet)
+  {
+    std::string sets;
+    const uint8_t *p = Packet->data, *end = p + Packet->size;
+    auto next = [end](const uint8_t *q) {
+      while (q + 3 < end && !(q[0] == 0 && q[1] == 0 && q[2] == 1))
+            q++;
+      return q + 3 < end ? q : end;
+      };
+    for (p = next(p); p < end; ) {
+        const uint8_t *n = next(p + 3);
+        int type = p[3] & 0x1F;
+        if (type == 7 || type == 8)
+           sets.append(1, 0).append((const char *)p, n - p);
+        else if (type == 1 || type == 5)
+           break;
+        p = n;
+        }
+    return sets;
+  }
+  bool Open(const AVPacket *Packet, const AVCodecContext *Encoder)
+  {
+    if (avformat_alloc_output_context2(&muxer, NULL, "mp4", NULL) < 0 || avio_open_dyn_buf(&muxer->pb) < 0)
+       return false;
+    AVStream *stream = avformat_new_stream(muxer, NULL);
+    if (!stream || avcodec_parameters_from_context(stream->codecpar, Encoder) < 0)
+       return false;
+    AVCodecParameters *par = stream->codecpar;
+    if (par->extradata_size <= 0) {
+       std::string sets = ParameterSets(Packet);
+       if (sets.empty())
+          return false;
+       av_freep(&par->extradata);
+       par->extradata = (uint8_t *)av_mallocz(sets.size() + AV_INPUT_BUFFER_PADDING_SIZE);
+       if (!par->extradata)
+          return false;
+       memcpy(par->extradata, sets.data(), sets.size());
+       par->extradata_size = int(sets.size());
+       }
+    par->codec_tag = 0;
+    stream->time_base = TIMEBASE_90K;
+    stream->avg_frame_rate = Encoder->framerate;
+    return avformat_write_header(muxer, NULL) >= 0;
+  }
+public:
+  ~ClipWriter()
+  {
+    if (muxer) {
+       if (muxer->pb) {
+          uint8_t *data = NULL;
+          avio_close_dyn_buf(muxer->pb, &data);
+          av_free(data);
+          }
+       avformat_free_context(muxer);
+       }
+  }
+  void Write(AVPacket *Packet, const AVCodecContext *Encoder)
+  {
+    if (failed)
+       return;
+    if (!muxer && !Open(Packet, Encoder)) {
+       failed = true;
+       return;
+       }
+    Packet->stream_index = 0;
+    Packet->duration = av_rescale_q(1, av_inv_q(Encoder->framerate), Encoder->time_base);
+    av_packet_rescale_ts(Packet, Encoder->time_base, muxer->streams[0]->time_base);
+    failed = av_write_frame(muxer, Packet) < 0;
+  }
+  bool Finish(std::string &Mp4)
+  {
+    if (failed || !muxer || av_write_trailer(muxer) < 0)
+       return false;
+    uint8_t *data = NULL;
+    int size = avio_close_dyn_buf(muxer->pb, &data);
+    muxer->pb = NULL;
+    if (size > 0)
+       Mp4.assign((const char *)data, size);
+    av_free(data);
+    return size > 0;
+  }
+  };
+
+bool RecordingClip(const std::string &Directory, double FramesPerSecond, int64_t Position, int Seconds, int Width, const VideoEncoder &Encoder, const std::atomic<bool> &Stop, std::string &Mp4, std::string &Error)
+{
+  RecordingReader reader(Directory, FramesPerSecond);
+  if (!reader.Load(Error))
+     return false;
+  if (reader.Seek(std::min(std::max<int64_t>(Position, 0), reader.Length() / 90) * 90) < 0) {
+     Error = "can't read the recording";
+     return false;
+     }
+  VideoVariant variant;
+  variant.width = std::min(std::max(Width, 160), 1280) & ~1;
+  variant.height = (variant.width * 9 / 16 + 1) & ~1;
+  // Half the frame rate is enough for a small picture and saves a lot of data:
+  variant.fps = fabs(FramesPerSecond - 24) < 0.1 ? AVRational{ 24000, 1001 } :
+                fabs(FramesPerSecond - 30) < 0.5 || fabs(FramesPerSecond - 60) < 1 ? AVRational{ 30000, 1001 } : AVRational{ 25, 1 };
+  variant.kbps = std::max(200, int(variant.width * variant.height * av_q2d(variant.fps) * CLIP_BITS_PER_PIXEL / 1000));
+  ClipWriter writer;
+  VideoPipeline pipeline(Encoder, { variant }, Seconds + 1, [&writer](int, AVPacket *Packet, const AVCodecContext *Context) { writer.Write(Packet, Context); });
+
+  const int size = 188 * 64;
+  ReadLimit limit = { &reader, MAX_CLIP_BYTES };
+  AVIOContext *io = avio_alloc_context((uint8_t *)av_malloc(size), size, 0, &limit, ReadRecording, NULL, NULL);
+  AVFormatContext *input = avformat_alloc_context();
+  input->pb = io;
+  input->flags |= AVFMT_FLAG_CUSTOM_IO;
+#if LIBAVFORMAT_VERSION_MAJOR >= 59
+  const AVInputFormat *format = av_find_input_format("mpegts");
+#else
+  AVInputFormat *format = av_find_input_format("mpegts");
+#endif
+  Error = "there is no picture in this recording";
+  int64_t first = AV_NOPTS_VALUE, last = -1;
+  bool ok = true, done = false;
+  if (avformat_open_input(&input, NULL, format, NULL) >= 0) {
+     const auto deadline = Clock::now() + std::chrono::seconds(CLIP_TIMEOUT);
+     CodecPtr decoder;
+     int stream = -1;
+     AVRational timeBase = TIMEBASE_90K;
+     auto receive = [&] {
+       FramePtr frame(av_frame_alloc());
+       while (ok && !done && avcodec_receive_frame(decoder.get(), frame.get()) >= 0) {
+             int64_t pts = frame->best_effort_timestamp;
+             if (pts == AV_NOPTS_VALUE || first == AV_NOPTS_VALUE)
+                continue;
+             pts = av_rescale_q(pts, timeBase, TIMEBASE_90K) - first;
+             // Pictures before the first key frame can't be decoded completely. The time
+             // stamps may jump where the recording was interrupted or cut.
+             if (pts <= last)
+                continue;
+             if (pts >= Seconds * 90000LL || (last >= 0 && pts > last + 90000)) {
+                done = true;
+                break;
+                }
+             last = pts;
+             frame->pts = pts;
+             // Players would guess it from the size of the clip, but it depends on the broadcast:
+             if (frame->colorspace == AVCOL_SPC_UNSPECIFIED) {
+                bool hd = frame->height >= 720;
+                frame->colorspace = hd ? AVCOL_SPC_BT709 : AVCOL_SPC_BT470BG;
+                frame->color_primaries = hd ? AVCOL_PRI_BT709 : AVCOL_PRI_BT470BG;
+                frame->color_trc = AVCOL_TRC_BT709;
+                }
+             ok = pipeline.Push(frame.get());
+             }
+       };
+     PacketPtr packet(av_packet_alloc());
+     for ( ; ok && !done && !Stop && Clock::now() < deadline && av_read_frame(input, packet.get()) >= 0; av_packet_unref(packet.get())) {
+         const AVStream *s = input->streams[packet->stream_index];
+         if (s->codecpar->codec_type != AVMEDIA_TYPE_VIDEO || s->codecpar->codec_id == AV_CODEC_ID_NONE || (stream >= 0 && stream != packet->stream_index))
+            continue;
+         if (!decoder) {
+            if (!(packet->flags & AV_PKT_FLAG_KEY) || packet->pts == AV_NOPTS_VALUE)
+               continue;
+            stream = packet->stream_index;
+            timeBase = s->time_base;
+            first = av_rescale_q(packet->pts, timeBase, TIMEBASE_90K);
+            decoder = OpenDecoder(s->codecpar, Error, CLIP_THREADS);
+            if (!decoder)
+               break;
+            decoder->pkt_timebase = timeBase;
+            }
+         avcodec_send_packet(decoder.get(), packet.get());
+         receive();
+         }
+     if (decoder && ok && !done) {
+        avcodec_send_packet(decoder.get(), NULL);
+        receive();
+        }
+     avformat_close_input(&input);
+     }
+  av_freep(&io->buffer);
+  avio_context_free(&io);
+  if (last < 0 && ok)
+     return false;
+  if (!ok || !pipeline.Flush() || !writer.Finish(Mp4)) {
+     Error = pipeline.Error().empty() ? "can't create an MP4 file" : pipeline.Error();
+     return false;
+     }
+  return true;
 }
 
 // --- PictureGrabber --------------------------------------------------------

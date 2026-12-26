@@ -37,6 +37,7 @@ private:
     std::string body;
     SegmentData data; // used instead of 'body' if set
     int maxAge = 0;
+    std::string header; // additional lines
   };
   SessionManager &manager;
   PictureGrabber &grabber;
@@ -50,6 +51,7 @@ private:
   std::map<int, Connection> connections; // by socket
   std::set<std::string> hostNames;
   std::mutex pictureMutex; // only one picture of a recording at a time
+  std::mutex clipMutex;    // the same for clips, which take longer
   void Accept(void);
   bool MakeRoom(bool Allowed);
   bool KnownHost(const Request &Request) const;
