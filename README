@@ -2,8 +2,7 @@ This is a "plugin" for the Video Disk Recorder (VDR).
 
 Description:   Live TV (adaptive HLS stream), remote control, programme guide
                with search, timers and recordings (also as a stream) for the
-               iOS app "VDR Pilot" and the web app "VDR Pilot Web"
-               (https://github.com/derlange2k/vdrpilot-web)
+               iOS app "VDR Pilot"
 License:       GNU General Public License, version 2 or later (see COPYING)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
                (built and tested with the headers of VDR 2.8.4 and FFmpeg 7.1)

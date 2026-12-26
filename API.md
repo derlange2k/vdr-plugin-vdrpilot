@@ -637,7 +637,7 @@ A reverse proxy may reply with errors of its own, which don't have this format.
 
 ### Use from a web page
 
-The plugin rejects all requests with an `Origin` header and sends no CORS headers. A web app needs a web server that delivers the pages and passes on the requests to the plugin without this header. [VDR Pilot Web](https://github.com/derlange2k/vdrpilot-web) is a working example.
+The plugin rejects all requests with an `Origin` header and sends no CORS headers. A web app needs a web server that delivers the pages and passes on the requests to the plugin without this header.
 
 Such a server must check by itself that requests come from its own pages. Otherwise any web page could control VDR through it.
 
