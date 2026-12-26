@@ -2,7 +2,7 @@ This is a "plugin" for the Video Disk Recorder (VDR).
 
 Description:   Live TV (adaptive HLS stream), remote control, programme guide
                with search, timers and recordings (also as a stream) for the
-               iOS app "VDR Pilot"
+               iOS app "VDR Pilot" and the web app VDR Pilot Web
 License:       GNU General Public License, version 2 or later (see COPYING)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
                (built and tested with the headers of VDR 2.8.4 and FFmpeg 7.1)
@@ -73,14 +73,41 @@ Don't open the port to the Internet, use a VPN or a reverse proxy with a login
 when away from home (see below): whoever has access can switch channels and
 delete recordings.
 
-Web pages must not control VDR, so requests sent by a page's scripts are rejected,
-and so are unknown host names (403 unknown_host). Always accepted are IP addresses,
-names without a dot, names ending in .local, .lan, .home, .home.arpa, .internal,
-.intranet, .localdomain or .fritz.box, the VDR's own host name, and everything that
-comes from a reverse proxy on the VDR itself. Allow any other name, for instance one
-from a dynamic DNS service, with the plugin's option --host:
+Web pages must not control VDR, so requests sent by a page's scripts are rejected
+(except those of the web app, see below), and so are unknown host names (403
+unknown_host). Always accepted are IP addresses, names without a dot, names ending in
+.local, .lan, .home, .home.arpa, .internal, .intranet, .localdomain or .fritz.box, the
+VDR's own host name, and everything that comes from a reverse proxy on the VDR itself.
+Allow any other name, for instance one from a dynamic DNS service, with the plugin's
+option --host:
 
   vdr -P "vdrpilot --host=vdr.example.com"
+
+Web app
+-------
+
+The plugin can deliver the web app VDR Pilot Web, which has the same features as the
+iOS app, for browsers on computers, phones and tablets. It is a project of its own.
+Neither a web server nor anything else is needed for it:
+
+  git clone https://github.com/derlange2k/vdrpilot-web.git /opt/vdrpilot-web
+  vdr -P "vdrpilot --web=/opt/vdrpilot-web"
+
+Then open http://<vdr>:3080/ in the browser. The user that runs VDR must be able to
+read the files. The syslog tells at VDR's start whether they were found. After an
+update with "git pull" just reload the page, VDR needn't be restarted.
+
+- The address of the device with the browser must be allowed, see "Access". Without
+  vdrpilothosts.conf, it has to be in VDR's svdrphosts.conf.
+- Only the pages delivered by the plugin itself may control VDR. It recognizes them by
+  the host name, which must be the same as that of the request and one of the known
+  names listed above. All other web pages are still rejected.
+- Behind a reverse proxy, start the plugin with its public name as well:
+
+    vdr -P "vdrpilot --web=/opt/vdrpilot-web --host=vdr.example.com"
+
+  The proxy has to tell the name the browser has used in the header X-Forwarded-Host.
+  Apache does so by itself, nginx needs the line in the example below.
 
 Reverse proxy (HTTPS and login)
 -------------------------------
@@ -157,6 +184,7 @@ nginx, /etc/nginx/sites-available/vdrpilot:
 
       location / {
           proxy_pass http://127.0.0.1:3080;
+          proxy_set_header X-Forwarded-Host $http_host;  # for the web app
           proxy_read_timeout 120s;
       }
 

@@ -12,6 +12,7 @@
  *   GET /stop[?client=<id>]                        ends the client's stream
  *   GET /status                                    codecs and running streams
  *   GET, POST, DELETE /api/...                     controls VDR, see vdrapi.c
+ *   GET /, /<file>                                 the web app, if there is one
  */
 
 #include "http.h"
@@ -26,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 #include <utility>
@@ -39,6 +41,7 @@
 #define MAX_HEADER    8192
 #define IDLE_SECONDS    20 // how long to wait for the next request...
 #define HEADER_SECONDS  10 // ...and for the rest of it...
+#define MAX_FILE  (16 * 1024 * 1024)
 #define DENIED_SECONDS   3 // ...or for all of it if access is denied
 
 static std::string UrlDecode(const std::string &s)
@@ -112,6 +115,17 @@ void HttpServer::AddHostName(const std::string &Name)
 
 bool HttpServer::Start(int Port)
 {
+  if (!webDirectory.empty()) {
+     // The repository of the web app has its files in a sub-directory:
+     if (access((webDirectory + "/index.html").c_str(), R_OK) != 0 && access((webDirectory + "/public/index.html").c_str(), R_OK) == 0)
+        webDirectory += "/public";
+     if (access((webDirectory + "/index.html").c_str(), R_OK) == 0)
+        PilotLog(PLOG_INFO, "delivering the web app in %s", webDirectory.c_str());
+     else {
+        PilotLog(PLOG_ERROR, "can't read %s/index.html: %s", webDirectory.c_str(), strerror(errno));
+        webDirectory.clear();
+        }
+     }
   char name[256] = "";
   if (gethostname(name, sizeof(name) - 1) == 0)
      AddHostName(name);
@@ -266,6 +280,20 @@ static std::vector<std::pair<std::string, std::string>> Arguments(const std::str
   return r;
 }
 
+// The value of the header line with this name (in lower case), without spaces around it.
+static std::string HeaderValue(const std::string &Header, const char *Name)
+{
+  std::string line = std::string("\r\n") + Name + ":";
+  size_t p = Header.find(line);
+  if (p == std::string::npos)
+     return "";
+  p += line.size();
+  std::string s = Header.substr(p, Header.find("\r\n", p) - p);
+  s.erase(0, s.find_first_not_of(" \t"));
+  s.erase(s.find_last_not_of(" \t") + 1);
+  return s;
+}
+
 void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
 {
   const std::string Address = AddressString(Ip);
@@ -312,10 +340,12 @@ void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
         request.keepAlive = line[2] == "HTTP/1.1" && header.find("\r\nconnection: close") == std::string::npos;
         request.client = request.address = Address;
         request.ip = Ip;
-        size_t h = header.find("\r\nhost:");
-        if (h != std::string::npos)
-           request.host = header.substr(h + 7, header.find("\r\n", h + 7) - h - 7);
-        request.fromPage = header.find("\r\norigin:") != std::string::npos;
+        request.host = HeaderValue(header, "host");
+        request.forwardedHost = HeaderValue(header, "x-forwarded-host");
+        request.origin = HeaderValue(header, "origin");
+        if (request.origin.empty() && header.find("\r\norigin:") != std::string::npos)
+           request.origin = "null";
+        request.knownTag = HeaderValue(header, "if-none-match");
         for (const std::string &p : Split(request.query, '&')) {
             if (p.compare(0, 7, "client=") == 0 && p.size() > 7)
                request.client = UrlDecode(p.substr(7));
@@ -336,18 +366,19 @@ void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
         const void *data = response.data ? (const void *)response.data->data() : response.body.data();
         size_t size = response.data ? response.data->size() : response.body.size();
         static const struct { int status; const char *text; } Texts[] = {
-          { 200, "OK" }, { 400, "Bad Request" }, { 403, "Forbidden" }, { 404, "Not Found" }, { 405, "Method Not Allowed" }, { 409, "Conflict" }, { 501, "Not Implemented" }, { 503, "Service Unavailable" }, { 504, "Gateway Timeout" },
+          { 200, "OK" }, { 304, "Not Modified" }, { 400, "Bad Request" }, { 403, "Forbidden" }, { 404, "Not Found" }, { 405, "Method Not Allowed" }, { 409, "Conflict" }, { 501, "Not Implemented" }, { 503, "Service Unavailable" }, { 504, "Gateway Timeout" },
           };
         const char *text = "Error";
         for (auto &t : Texts) {
             if (t.status == response.status)
                text = t.text;
             }
-        std::string cache = response.maxAge ? "max-age=" + std::to_string(response.maxAge) : "no-store";
-        char s[512];
-        int n = snprintf(s, sizeof(s), "HTTP/1.1 %d %s\r\nServer: vdrpilot\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: %s\r\n%sConnection: %s\r\n\r\n",
-                         response.status, text, response.type.c_str(), size, cache.c_str(), response.header.c_str(), request.keepAlive ? "keep-alive" : "close");
-        go = SendAll(Socket, s, n) && (request.method == "HEAD" || SendAll(Socket, data, size)) && request.keepAlive;
+        std::string s = "HTTP/1.1 " + std::to_string(response.status) + " " + text + "\r\nServer: vdrpilot\r\n";
+        if (response.status != 304)
+           s += "Content-Type: " + response.type + "\r\nContent-Length: " + std::to_string(size) + "\r\n";
+        s += "Cache-Control: " + (response.maxAge ? "max-age=" + std::to_string(response.maxAge) : std::string(response.revalidate ? "no-cache" : "no-store")) + "\r\n";
+        s += response.header + "Connection: " + (request.keepAlive ? "keep-alive" : "close") + "\r\n\r\n";
+        go = SendAll(Socket, s.data(), s.size()) && (request.method == "HEAD" || SendAll(Socket, data, size)) && request.keepAlive;
         }
   std::lock_guard<std::mutex> lock(mutex);
   close(Socket);
@@ -367,11 +398,35 @@ HttpServer::Response HttpServer::Error(int Status, const std::string &Code, cons
 // then read everything from there ("DNS rebinding"). The browser still sends that name.
 bool HttpServer::KnownHost(const Request &Request) const
 {
-  if (Request.host.empty() || Request.ip == htonl(INADDR_LOOPBACK)) // or a reverse proxy, which checks the name itself
+  return Request.host.empty() || Request.ip == htonl(INADDR_LOOPBACK) // or a reverse proxy, which checks the name itself
+         || KnownName(Request.host);
+}
+
+// Is this request from the web app delivered here? Its page has the same host as the
+// request. A page elsewhere can neither fake its origin nor add the proxy's header. Its
+// name must be known even if the request comes from a proxy, which may accept any name.
+bool HttpServer::OwnPage(const Request &Request) const
+{
+  size_t p = Request.origin.find("://");
+  if (webDirectory.empty() || p == std::string::npos)
+     return false;
+  std::string host = Request.origin.substr(p + 3);
+  if (host.empty() || !KnownName(host))
+     return false;
+  if (host == Request.host)
      return true;
-  std::string name = Request.host;
-  name.erase(0, name.find_first_not_of(" \t"));
-  name.erase(name.find_last_not_of(" \t") + 1);
+  for (std::string &name : Split(Request.forwardedHost, ',')) { // one for each proxy
+      name.erase(0, name.find_first_not_of(" \t"));
+      name.erase(name.find_last_not_of(" \t") + 1);
+      if (host == name)
+         return true;
+      }
+  return false;
+}
+
+bool HttpServer::KnownName(const std::string &Host) const
+{
+  std::string name = Host;
   if (!name.empty() && name[0] == '[')
      return true; // IPv6 address
   name = name.substr(0, name.find(':'));
@@ -467,11 +522,75 @@ HttpServer::Response HttpServer::HandleRecording(const Request &Request, const s
   return r;
 }
 
+// A file of the web app.
+HttpServer::Response HttpServer::HandleFile(const Request &Request, const std::vector<std::string> &Path)
+{
+  const Response notFound = Error(404, "not_found", "there is nothing at this address");
+  if (webDirectory.empty())
+     return notFound;
+  std::string name = webDirectory;
+  for (const std::string &p : Path) {
+      std::string part = UrlDecode(p);
+      // Neither hidden files nor anything outside of the directory:
+      if (part.empty() || part[0] == '.' || part.find('/') != std::string::npos || part.find('\0') != std::string::npos)
+         return notFound;
+      name += "/" + part;
+      }
+  if (Path.empty())
+     name += "/index.html";
+  static const struct { const char *suffix, *type; } Types[] = {
+    { ".html", "text/html; charset=utf-8" }, { ".js", "text/javascript; charset=utf-8" }, { ".css", "text/css; charset=utf-8" },
+    { ".json", "application/json" }, { ".webmanifest", "application/manifest+json" }, { ".txt", "text/plain; charset=utf-8" },
+    { ".svg", "image/svg+xml" }, { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".ico", "image/x-icon" }, { ".woff2", "font/woff2" },
+    };
+  Response r;
+  r.type.clear();
+  for (auto &t : Types) {
+      if (EndsWith(name, t.suffix))
+         r.type = t.type;
+      }
+  if (r.type.empty())
+     return notFound;
+  int fd = open(name.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0)
+     return notFound;
+  struct stat st;
+  bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= MAX_FILE;
+  if (ok) {
+     char tag[64];
+     snprintf(tag, sizeof(tag), "\"%llx-%llx\"", (unsigned long long)st.st_mtime, (unsigned long long)st.st_size);
+     r.revalidate = true;
+     r.header = std::string("ETag: ") + tag + "\r\n"
+                "X-Content-Type-Options: nosniff\r\n"
+                "Referrer-Policy: no-referrer\r\n"
+                "Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+                "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
+                "form-action 'none'; frame-ancestors 'none'\r\n";
+     if (Request.knownTag.find(tag) != std::string::npos)
+        r.status = 304;
+     else {
+        r.body.resize(st.st_size);
+        size_t size = 0;
+        while (size < r.body.size()) {
+              ssize_t n = read(fd, &r.body[size], r.body.size() - size);
+              if (n < 0 && errno == EINTR)
+                 continue;
+              if (n <= 0)
+                 break;
+              size += n;
+              }
+        ok = size == r.body.size();
+        }
+     }
+  close(fd);
+  return ok ? r : notFound;
+}
+
 HttpServer::Response HttpServer::Handle(const Request &Request)
 {
   // Browsers let any web page send requests to addresses in the local network, but
   // they add an "Origin" header. The app doesn't.
-  if (Request.fromPage)
+  if (!Request.origin.empty() && !OwnPage(Request))
      return Error(403, "web_page", "web pages must not control VDR");
   if (!KnownHost(Request))
      return Error(403, "unknown_host", "this host name is unknown, start the plugin with --host=<name> or use the IP address");
@@ -545,6 +664,7 @@ HttpServer::Response HttpServer::Handle(const Request &Request)
         if (r.data)
            return r;
         }
+     return Error(404, "not_found", "there is nothing at this address");
      }
-  return Error(404, "not_found", "there is nothing at this address");
+  return HandleFile(Request, path);
 }

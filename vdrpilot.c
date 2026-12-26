@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.17.0";
+static const char *VERSION        = "0.18.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -192,7 +192,9 @@ const char *cPluginVdrpilot::CommandLineHelp(void)
   return "  -d DEV,   --device=DEV   use the given render node for VAAPI\n"
          "                           (default: the first one that works)\n"
          "  -H NAME,  --host=NAME    also accept requests to this host name, may be\n"
-         "                           given several times (see README, Access)\n";
+         "                           given several times (see README, Access)\n"
+         "  -w DIR,   --web=DIR      deliver the web app in this directory\n"
+         "                           (default: none)\n";
 }
 
 bool cPluginVdrpilot::ProcessArgs(int argc, char *argv[])
@@ -200,14 +202,17 @@ bool cPluginVdrpilot::ProcessArgs(int argc, char *argv[])
   static const struct option Options[] = {
     { "device", required_argument, NULL, 'd' },
     { "host", required_argument, NULL, 'H' },
+    { "web", required_argument, NULL, 'w' },
     { NULL, 0, NULL, 0 }
     };
   int c;
-  while ((c = getopt_long(argc, argv, "d:H:", Options, NULL)) != -1) {
+  while ((c = getopt_long(argc, argv, "d:H:w:", Options, NULL)) != -1) {
         if (c == 'd')
            device = optarg;
         else if (c == 'H')
            server.AddHostName(optarg);
+        else if (c == 'w')
+           server.SetWebDirectory(optarg);
         else
            return false;
         }

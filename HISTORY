@@ -126,3 +126,9 @@ VDR Plugin 'vdrpilot' Revision History
 
 - New: /api/search finds programmes on all channels, in titles, short texts and, on
   request, descriptions.
+
+2026-12-26: Version 0.18.0
+
+- New option --web=DIR: the plugin delivers the web app VDR Pilot Web by itself, so
+  neither a web server nor special rules for a reverse proxy are needed. Only these
+  pages may control VDR, all others are still rejected.

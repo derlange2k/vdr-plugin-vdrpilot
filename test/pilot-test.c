@@ -134,8 +134,9 @@ int main(int argc, char *argv[])
   PilotConfig config;
   FileFactory factory;
   TestApi api;
+  std::string web, host;
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -145,6 +146,8 @@ int main(int argc, char *argv[])
           case 'c': EncryptedSeconds = atoi(optarg); break;
           case 'r': api.files.directory = api.files.name = optarg; break;
           case 'F': api.files.framesPerSecond = atof(optarg); break;
+          case 'w': web = optarg; break;
+          case 'H': host = optarg; break;
           case 'm': ShowMenu = true; break;
           case 'l': LoseCount = atoi(optarg); break;
           default: return 2;
@@ -162,6 +165,8 @@ int main(int argc, char *argv[])
   manager.Start();
   PictureGrabber grabber(factory, TestMenu);
   HttpServer server(manager, grabber, [](uint32_t Address) { return Address == htonl(INADDR_LOOPBACK); }, &api);
+  server.SetWebDirectory(web);
+  server.AddHostName(host);
   if (!server.Start(config.port))
      return 1;
   while (!Quit)

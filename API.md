@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.17.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.18.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -47,7 +47,7 @@ There is no login. Access depends on the client's IP address:
 
 Two more checks protect against web pages that try to control VDR:
 
-- Requests with an `Origin` header are rejected with `403 web_page`, so scripts in a browser can't use the API directly. See [Use from a web page](#use-from-a-web-page).
+- Requests with an `Origin` header are rejected with `403 web_page`, so scripts in a browser can't use the API directly. The only exception are the pages of the web app the plugin delivers itself. (0.18.0) See [Use from a web page](#use-from-a-web-page).
 - The `Host` header must contain an IP address, a local name or a name allowed with `--host`, otherwise the reply is `403 unknown_host`. The README lists the names that are always accepted. Requests from `127.0.0.1` are exempt.
 
 ## Overview
@@ -153,7 +153,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.17.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.18.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -585,7 +585,7 @@ Errors have a status other than 200 and this body:
 | Status | `error` | Meaning |
 |---|---|---|
 | 403 | `access_denied` | The IP address isn't allowed |
-| 403 | `web_page` | The request has an `Origin` header |
+| 403 | `web_page` | The request has an `Origin` header and doesn't come from a page delivered by the plugin |
 | 403 | `unknown_host` | The host name isn't known, see `--host` in the README |
 | 404 | `not_found` | There is nothing at this address, or not with this method. Also returned by older versions of the plugin for newer addresses. |
 | 405 | `method` | Method not supported |
@@ -637,9 +637,11 @@ A reverse proxy may reply with errors of its own, which don't have this format.
 
 ### Use from a web page
 
-The plugin rejects all requests with an `Origin` header and sends no CORS headers. A web app needs a web server that delivers the pages and passes on the requests to the plugin without this header.
+The plugin sends no CORS headers and rejects all requests with an `Origin` header, unless they come from a page it has delivered itself. (0.18.0)
 
-Such a server must check by itself that requests come from its own pages. Otherwise any web page could control VDR through it.
+With the option `--web=<directory>` the plugin delivers the files in this directory: `/` is `index.html`, all other addresses that aren't used by the interface are files. Hidden files and unknown file types are left out. A page counts as its own if the host in `Origin` is the same as in `Host` or `X-Forwarded-Host` and is an IP address, a local name or a name allowed with `--host`. Pages are sent with a `Content-Security-Policy` that only allows scripts and styles from the same host, and with an `ETag`.
+
+Alternatively, a web server delivers the pages and passes on the requests to the plugin without the `Origin` header. Such a server must check by itself that requests come from its own pages. Otherwise any web page could control VDR through it.
 
 ### Connections
 
