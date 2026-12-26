@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.16.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.17.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -60,6 +60,7 @@ Two more checks protect against web pages that try to control VDR:
 | GET | [`/api/epg/at/<time>`](#get-apiepgattime) | Programme of all channels at a given time | 0.4.0 |
 | GET | [`/api/epg/<channel>`](#get-apiepgchannel) | Schedule of one channel | 0.3.0 |
 | GET | [`/api/epg/repeats/<channel>/<event>`](#get-apiepgrepeatschannelevent) | Other programmes with the same title | 0.10.0 |
+| GET | [`/api/search`](#get-apisearch) | Search the programmes of all channels | 0.17.0 |
 | GET | [`/api/timers`](#get-apitimers) | Timers | 0.3.0 |
 | POST | [`/api/timers`](#post-apitimers) | Create a timer | 0.3.0 |
 | POST | [`/api/timers/<id>`](#post-apitimersid) | Change a timer | 0.11.0 |
@@ -152,7 +153,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.16.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.17.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -232,6 +233,23 @@ All other present and upcoming programmes with the same title, on any channel. U
 The reply looks like that of `/api/epg/now`, sorted by start time, with at most 100 programmes and the first 1000 bytes of each description.
 
 Errors: `404 unknown_channel`, `404 unknown_event`
+
+### GET /api/search
+
+All present and upcoming programmes, on any channel, whose title or short text contains the given words. (0.17.0)
+
+| Parameter | Description |
+|---|---|
+| `q` | Required. One or more words, separated by spaces. All of them must occur, in any order and also as part of a word. Upper and lower case and accents don't matter: `muller` finds "Müller". |
+| `descriptions` | Optional. `1` also searches the descriptions. |
+
+```sh
+curl 'http://vdr:3080/api/search?q=wild+mountains&descriptions=1'
+```
+
+The reply looks like that of `/api/epg/now`, sorted by start time, with at most 200 programmes and the first 1000 bytes of each description. If there are more, it also contains `"more":true`.
+
+Errors: `400 bad_text` if there is nothing to search for
 
 ## Timers
 

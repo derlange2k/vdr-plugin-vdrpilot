@@ -33,6 +33,7 @@ private:
   ApiReply Channels(void);
   ApiReply PresentEvents(size_t MaxText);
   ApiReply EventsAt(time_t Time, size_t MaxText);
+  ApiReply Search(const std::string &Text, bool Descriptions);
   ApiReply Repeats(const std::string &Channel, uint32_t EventId);
   ApiReply Schedule(const std::string &Channel);
   ApiReply Timers(void);

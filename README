@@ -293,6 +293,7 @@ done.
                                         complete descriptions
   GET    /api/epg/repeats/<channel>/<id>  Other programmes with the same title, on
                                         all channels
+  GET    /api/search?q=                 Search the programmes of all channels
   GET    /api/timers                    Timers (weekday timers: "repeating")
   POST   /api/timers?channel=&start=&stop=&title=
   POST   /api/timers/<id>?newStart=&newStop=&title=&days=&active=

@@ -121,3 +121,8 @@ VDR Plugin 'vdrpilot' Revision History
 
 - UHD channels and recordings with HDR (HLG or PQ) or BT.2020 colors are converted for
   normal screens. They looked pale before, in streams, clips and pictures.
+
+2026-12-26: Version 0.17.0
+
+- New: /api/search finds programmes on all channels, in titles, short texts and, on
+  request, descriptions.

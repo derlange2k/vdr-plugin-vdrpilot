@@ -33,6 +33,7 @@
 #define GRAB_RETRY  30          // seconds to wait after the output device had no picture
 #define MAX_TEXT    1000        // bytes of a description in a list of all channels
 #define MAX_REPEATS 100
+#define MAX_FOUND   200
 #define MAX_TIMER   (24 * 3600) // seconds
 
 // --- JSON ------------------------------------------------------------------
@@ -207,6 +208,8 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
         }
      if (p.size() == 4 && What == "epg" && p[1] == "repeats")
         return Repeats(p[2], strtoul(p[3].c_str(), NULL, 10));
+     if (p.size() == 1 && What == "search")
+        return Search(Request.Arg("q"), Request.Arg("descriptions") == "1");
      if (p.size() == 1 && What == "timers")
         return Timers();
      if (p.size() == 1 && What == "recordings")
@@ -281,6 +284,100 @@ ApiReply cVdrApi::EventsAt(time_t Time, size_t MaxText)
          AddTo(List, cJson().Add("channel", *Schedule->ChannelID().ToString()).Object("event", EventJson(Event, MaxText)).Get());
       }
   return ListReply("events", List);
+}
+
+// Makes texts comparable: lower case, and without accents, so that "Muller" finds "Müller".
+// Doesn't depend on the locale, which is often missing for a daemon like VDR.
+static std::string Fold(const std::string &Utf8)
+{
+  // The base letters of U+00C0 to U+017F, '*' if there are none
+  static const char base[] = "aaaaaaaceeeeiiiidnooooo*ouuuuy*saaaaaaaceeeeiiiidnooooo*ouuuuy*y"
+                             "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkklllllll"
+                             "lllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+  std::string s;
+  s.reserve(Utf8.size());
+  for (size_t i = 0; i < Utf8.size(); i++) {
+      const unsigned char c = Utf8[i];
+      const unsigned char d = i + 1 < Utf8.size() ? Utf8[i + 1] : 0;
+      if (c >= 'A' && c <= 'Z')
+         s += char(c + 'a' - 'A');
+      else if (c < 0x80)
+         s += char(c);
+      else if (c >= 0xC3 && c <= 0xC5 && d) {
+         const int n = ((c & 0x1F) << 6 | (d & 0x3F)) - 0xC0;
+         if (base[n] == '*')
+            s.append(1, c).append(1, d);
+         else
+            s += base[n];
+         if (n == 0xDF - 0xC0) // sharp s
+            s += 's';
+         i++;
+         }
+      else if (c == 0xCC || (c == 0xCD && d < 0xB0)) // accents following their letter
+         i++;
+      else if (c == 0xCE && d >= 0x91 && d <= 0xA9) { // Greek
+         const int n = 0x3B1 + d - 0x91;
+         s.append(1, char(0xC0 | n >> 6)).append(1, char(0x80 | (n & 0x3F)));
+         i++;
+         }
+      else if (c == 0xD0 && d >= 0x80 && d <= 0xAF) { // Cyrillic
+         const int n = d < 0x90 ? 0x450 + d - 0x80 : 0x430 + d - 0x90;
+         s.append(1, char(0xC0 | n >> 6)).append(1, char(0x80 | (n & 0x3F)));
+         i++;
+         }
+      else
+         s += char(c);
+      }
+  return s;
+}
+
+// All present and upcoming programmes that contain all words of the given text, on any channel.
+ApiReply cVdrApi::Search(const std::string &Text, bool Descriptions)
+{
+  std::vector<std::string> Words;
+  const std::string Folded = Fold(Text);
+  for (size_t i = 0; (i = Folded.find_first_not_of(" \t\r\n", i)) != std::string::npos; ) {
+      const size_t End = std::min(Folded.find_first_of(" \t\r\n", i), Folded.size());
+      Words.push_back(Folded.substr(i, End - i));
+      i = End;
+      }
+  if (Words.empty())
+     return ApiReply::Error(400, "bad_text", "there is nothing to search for");
+  std::vector<std::pair<const cChannel *, const cEvent *>> Found;
+  std::vector<std::pair<std::pair<time_t, int>, size_t>> Order; // start and channel number, index in Found
+  const time_t Now = time(NULL);
+  LOCK_CHANNELS_READ;
+  LOCK_SCHEDULES_READ;
+  for (const cSchedule *Schedule = Schedules->First(); Schedule; Schedule = Schedules->Next(Schedule)) {
+      const cChannel *Channel = Channels->GetByChannelID(Schedule->ChannelID(), true);
+      if (!Channel)
+         continue;
+      for (const cEvent *Event = Schedule->Events()->First(); Event; Event = Schedule->Events()->Next(Event)) {
+          if (Event->EndTime() <= Now)
+             continue;
+          std::string s = Fold(ToUtf8(Event->Title()) + "\n" + ToUtf8(Event->ShortText()));
+          auto Matches = [&] { return std::all_of(Words.begin(), Words.end(), [&](const std::string &w) { return s.find(w) != std::string::npos; }); };
+          bool Match = Matches();
+          if (!Match && Descriptions) {
+             s += "\n" + Fold(ToUtf8(Event->Description()));
+             Match = Matches();
+             }
+          if (Match) {
+             Order.push_back(std::make_pair(std::make_pair(Event->StartTime(), Channel->Number()), Found.size()));
+             Found.push_back(std::make_pair(Channel, Event));
+             }
+          }
+      }
+  std::sort(Order.begin(), Order.end());
+  const bool More = Order.size() > MAX_FOUND;
+  if (More)
+     Order.resize(MAX_FOUND);
+  std::string List;
+  for (const auto &o : Order) {
+      const auto &f = Found[o.second];
+      AddTo(List, cJson().Add("channel", *f.first->GetChannelID().ToString()).Object("event", EventJson(f.second, MAX_TEXT)).Get());
+      }
+  return Reply(cJson().Object("events", "[" + List + "]").Flag("more", More).Get());
 }
 
 // All present and upcoming programmes with the same title, on any channel.
