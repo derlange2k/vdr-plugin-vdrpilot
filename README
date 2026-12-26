@@ -286,6 +286,7 @@ done.
                                         all channels
   GET    /api/timers                    Timers (weekday timers: "repeating")
   POST   /api/timers?channel=&start=&stop=&title=
+  POST   /api/timers/<id>?newStart=&newStop=&title=&days=&active=
   DELETE /api/timers/<id>
   GET    /api/recordings                Recordings ("name" with ~ for folders)
   GET    /api/recordings/<id>           Also channel and description
@@ -308,7 +309,7 @@ VDR assigns new ids when it is restarted. DELETE and play therefore accept an
 optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
 More errors: 400 bad_timer, bad_time, 404 unknown_key, unknown_timer,
-unknown_recording, 409 in_use_timer, in_use_replay, in_use, 503 cant_switch,
+unknown_recording, 409 timer_recording, timer_automatic, in_use_timer, in_use_replay, in_use, 503 cant_switch,
 keys_disabled.
 
 Pictures without an output device

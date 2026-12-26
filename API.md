@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.10.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.11.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -62,6 +62,7 @@ Two more checks protect against web pages that try to control VDR:
 | GET | [`/api/epg/repeats/<channel>/<event>`](#get-apiepgrepeatschannelevent) | Other programmes with the same title | 0.10.0 |
 | GET | [`/api/timers`](#get-apitimers) | Timers | 0.3.0 |
 | POST | [`/api/timers`](#post-apitimers) | Create a timer | 0.3.0 |
+| POST | [`/api/timers/<id>`](#post-apitimersid) | Change a timer | 0.11.0 |
 | DELETE | [`/api/timers/<id>`](#delete-apitimersid) | Delete a timer | 0.3.0 |
 | GET | [`/api/recordings`](#get-apirecordings) | Recordings | 0.3.0 |
 | GET | [`/api/recordings/<id>`](#get-apirecordingsid) | One recording with its description | 0.3.0 |
@@ -118,6 +119,8 @@ Two more checks protect against web pages that try to control VDR:
 | `recording` | `true`, optional | The timer is recording right now |
 | `start`, `stop` | number | Start and end. Missing for repeating timers. |
 | `repeating` | `true`, optional | Repeating (weekday) timer |
+| `days` | number | Weekdays of a repeating timer, the sum of 1 (Monday), 2 (Tuesday), 4, 8, 16, 32 and 64 (Sunday). (0.11.0) |
+| `nextStart`, `nextStop` | number | Start and end of the next recording of a repeating timer, or of the current one. (0.11.0) |
 
 ### Recording
 
@@ -147,7 +150,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.10.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.11.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -237,7 +240,7 @@ All local timers as a list of [Timers](#timer). Timers of other VDRs (peering) a
 ```json
 {"timers":[
 {"id":3,"channel":"S19.2E-1-1019-10301","title":"Wild Mountains","active":true,"start":1798225980,"stop":1798232100},
-{"id":5,"channel":"S19.2E-1-1011-11110","title":"News","active":true,"repeating":true}
+{"id":5,"channel":"S19.2E-1-1011-11110","title":"News","active":true,"repeating":true,"days":31,"nextStart":1798484400,"nextStop":1798485300}
 ]}
 ```
 
@@ -263,6 +266,29 @@ curl -X POST 'http://vdr:3080/api/timers?channel=1&start=1798225980&stop=1798232
 ```
 
 Errors: `400 bad_timer`, `404 unknown_channel`
+
+### POST /api/timers/\<id\>
+
+Changes a timer (0.11.0). Only what is given is changed, everything else stays as it is, including priority and lifetime. The channel can't be changed.
+
+| Parameter | Description |
+|---|---|
+| `start` | Optional, the **current** start time, see [IDs](#ids-of-timers-and-recordings). Leave it out for repeating timers. |
+| `newStop` | Optional. New end time |
+| `newStart` | Optional. New start time, only together with `newStop` |
+| `title` | Optional. New file name, `~` separates folders |
+| `days` | Optional. Weekdays from 1 to 127, only for repeating timers |
+| `active` | Optional. `1` switches the timer on, `0` off |
+
+For repeating timers only the time of day of `newStart` and `newStop` counts. The new times are used as given, so VPS is switched off for this timer.
+
+While the timer is recording only `newStop` can be changed. Values that are the same as before may be sent for `newStart` and `active`, but not `title` and `days`.
+
+```sh
+curl -X POST 'http://vdr:3080/api/timers/3?start=1798225980&newStart=1798225980&newStop=1798233000'
+```
+
+Errors: `400 bad_timer`, `404 unknown_timer`, `409 changed`, `409 timer_recording`, `409 timer_automatic`
 
 ### DELETE /api/timers/\<id\>
 
@@ -533,6 +559,8 @@ Errors have a status other than 200 and this body:
 | 404 | `no_picture` | No picture could be read from the recording |
 | 404 | `session_ended` | The stream no longer exists, start it again |
 | 409 | `changed` | `start` doesn't match, load the list again |
+| 409 | `timer_recording` | The timer is recording, only its end can be changed |
+| 409 | `timer_automatic` | VDR created this timer from a pattern and adjusts its times itself |
 | 409 | `in_use_timer` | The recording is still running |
 | 409 | `in_use_replay` | The recording is being replayed on the TV set |
 | 409 | `in_use` | The recording is being edited, copied or moved |

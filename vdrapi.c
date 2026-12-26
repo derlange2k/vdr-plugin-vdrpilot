@@ -3,7 +3,7 @@
  *
  * See the README file for copyright information and how to reach the author.
  *
- * The changes follow VDR's SVDRP commands CHAN, DELR, DELT, HITK, NEWT and PLAY,
+ * The changes follow VDR's SVDRP commands CHAN, DELR, DELT, HITK, MODT, NEWT and PLAY,
  * which are also executed outside of VDR's main thread.
  */
 
@@ -220,6 +220,8 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
         return SwitchChannel(p[1]);
      if (Post && p.size() == 1 && What == "timers")
         return NewTimer(Request);
+     if (Post && p.size() == 2 && What == "timers")
+        return EditTimer(Id, Request);
      if (Delete && p.size() == 2 && What == "timers")
         return DeleteTimer(Id, Request);
      if (Delete && p.size() == 2 && What == "recordings")
@@ -349,8 +351,11 @@ ApiReply cVdrApi::Timers(void)
             Stop = cTimer::SetTime(cTimer::IncDay(Timer->Day(), 1), cTimer::TimeToInt(Timer->Stop()));
          j.Add("start", Start).Add("stop", Stop);
          }
-      else
-         j.Flag("repeating", true);
+      else {
+         // Not "start", because old apps would send that when deleting the timer.
+         Timer->Matches(0, true); // sets the times of the next recording
+         j.Flag("repeating", true).Add("days", Timer->WeekDays()).Add("nextStart", Timer->StartTime()).Add("nextStop", Timer->StopTime());
+         }
       AddTo(List, j.Get());
       }
   return ListReply("timers", List);
@@ -443,6 +448,93 @@ ApiReply cVdrApi::SwitchChannel(const std::string &Channel)
   if (!cDevice::PrimaryDevice()->SwitchChannel(c, true))
      return ApiReply::Error(503, "cant_switch", "VDR can't switch to this channel");
   return Reply(ChannelJson(c));
+}
+
+static ApiReply BadTimer(const char *Message)
+{
+  return ApiReply::Error(400, "bad_timer", Message);
+}
+
+static int ClockTime(time_t Time)
+{
+  struct tm t;
+  localtime_r(&Time, &t);
+  return t.tm_hour * 100 + t.tm_min;
+}
+
+// Changes only what is given and leaves everything else as it is, such as the priority.
+ApiReply cVdrApi::EditTimer(int Id, const ApiRequest &Request)
+{
+  const bool NewTimes = !Request.Arg("newStart").empty() || !Request.Arg("newStop").empty();
+  const std::string &Days = Request.Arg("days");
+  const std::string &Active = Request.Arg("active");
+  std::string Title = FromUtf8(Request.Arg("title"));
+  for (char &c : Title) {
+      if ((unsigned char)c < ' ')
+         c = ' ';
+      }
+  LOCK_TIMERS_WRITE;
+  Timers->SetExplicitModify();
+  cTimer *Timer = Timers->GetById(Id);
+  if (!Timer)
+     return ApiReply::Error(404, "unknown_timer", "there is no such timer");
+  const bool Single = Timer->IsSingleEvent();
+  // The times of the next recording, or of the current one:
+  if (!Single)
+     Timer->Matches(0, true);
+  const time_t OldStart = Single ? TimerStart(Timer) : Timer->StartTime();
+  if (Single && !SameStart(Request, OldStart))
+     return Changed();
+  if (!Request.Arg("title").empty() && Title.find_first_not_of(' ') == std::string::npos)
+     return BadTimer("the title is empty");
+  if (!Active.empty() && Active != "0" && Active != "1")
+     return BadTimer("active must be 0 or 1");
+  if (!Days.empty() && (Single || !isnumber(Days.c_str()) || atoi(Days.c_str()) < 1 || atoi(Days.c_str()) > 127))
+     return BadTimer("days must be 1 to 127 and is only possible for repeating timers");
+  time_t Start = Request.Arg("newStart").empty() ? OldStart : strtoll(Request.Arg("newStart").c_str(), NULL, 10);
+  time_t Stop = strtoll(Request.Arg("newStop").c_str(), NULL, 10);
+  if (NewTimes) {
+     Start -= Start % 60;
+     Stop -= Stop % 60;
+     if (Start <= 0 || Stop <= Start || Stop - Start >= MAX_TIMER)
+        return BadTimer("newStop is required and must be less than 24 hours after newStart");
+     if (Single && Stop <= time(NULL))
+        return BadTimer("the end is in the past");
+#if VDRVERSNUM >= 20600
+     if (Timer->HasFlags(tfSpawned))
+        return ApiReply::Error(409, "timer_automatic", "VDR adjusts the times of this timer to the programme guide");
+#endif
+     }
+  // The recording already has its name and its beginning:
+  if (Timer->Recording() && (Start != OldStart || !Title.empty() || !Days.empty() || Active == "0"))
+     return ApiReply::Error(409, "timer_recording", "only the end can be changed while recording");
+  // Like VDR itself, change a copy. Assigning it makes VDR look for the event again.
+  cTimer t = *Timer;
+  if (NewTimes) {
+     if (Single)
+        t.SetDay(cTimer::SetTime(Start, 0));
+     t.SetStart(ClockTime(Start));
+     t.SetStop(ClockTime(Stop));
+     t.ClrFlags(tfVps); // otherwise the broadcaster's times would be used
+     }
+  if (!Title.empty())
+     t.SetFile(Title.c_str());
+  if (!Days.empty())
+     t.SetWeekDays(atoi(Days.c_str()));
+  if (Active == "1")
+     t.SetFlags(tfActive);
+  else if (Active == "0")
+     t.ClrFlags(tfActive);
+  *Timer = t;
+#if VDRVERSNUM >= 20600
+  if (Timer->IsPatternTimer())
+     Timer->SetEvent(NULL);
+  Timer->TriggerRespawn();
+#endif
+  Timer->Matches(0, true); // sets the new times
+  Timers->SetModified();
+  isyslog("vdrpilot: %s modified timer %s (%s)", Request.address.c_str(), *Timer->ToDescr(), Timer->HasFlags(tfActive) ? "active" : "inactive");
+  return ApiReply();
 }
 
 ApiReply cVdrApi::NewTimer(const ApiRequest &Request)

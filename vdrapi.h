@@ -41,6 +41,7 @@ private:
   ApiReply PressKey(const std::string &Key);
   ApiReply SwitchChannel(const std::string &Channel);
   ApiReply NewTimer(const ApiRequest &Request);
+  ApiReply EditTimer(int Id, const ApiRequest &Request);
   ApiReply DeleteTimer(int Id, const ApiRequest &Request);
   ApiReply DeleteRecording(int Id, const ApiRequest &Request);
   ApiReply Play(int Id, const ApiRequest &Request);
