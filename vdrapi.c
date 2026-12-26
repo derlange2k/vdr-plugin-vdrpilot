@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <strings.h>
 #include <time.h>
 #include <utility>
@@ -463,10 +464,87 @@ ApiReply cVdrApi::Timers(void)
   return ListReply("timers", List);
 }
 
+// VDR limits the names of directories if it has been started with --vfat (40 bytes) or
+// --dirnames, and a recording's name is that of its directory. This is the length
+// there, see VDR's LimitNameLengths().
+static size_t DirectoryNameLength(const std::string &Name)
+{
+  size_t Length = 0;
+  for (size_t i = 0; i < Name.size(); i++)
+      Length += DirectoryEncoding && (strchr("\"\\/:*?|<>#", Name[i]) || (Name[i] == '.' && i + 1 == Name.size())) ? 3 : 1;
+  return Length;
+}
+
+// Is Name the beginning of Title? Blanks and underscores are the same in names of directories.
+static bool Begins(const std::string &Title, const std::string &Name)
+{
+  if (Title.size() < Name.size())
+     return false;
+  for (size_t i = 0; i < Name.size(); i++) {
+      if (Title[i] != Name[i] && !(strchr(" _\n~", Title[i]) && strchr(" _", Name[i])))
+         return false;
+      }
+  return true;
+}
+
+// The name of a recording before VDR has shortened it, in UTF-8. The missing part is
+// taken from the programme's title or short text, or shown as "…" if it isn't there.
+// Empty if nothing is missing.
+static std::string FullName(const cRecording *Recording)
+{
+  const std::string Name = Recording->Name() ? Recording->Name() : "";
+  std::string Full;
+  bool Shortened = false;
+  for (size_t Begin = 0; Begin <= Name.size(); ) {
+      size_t End = std::min(Name.find(FOLDERDELIMCHAR, Begin), Name.size());
+      std::string Part = Name.substr(Begin, End - Begin);
+      Begin = End + 1;
+      std::string Mark; // VDR adds a '%' to cut recordings afterwards
+      if (Part[0] == '%') {
+         Mark = "%";
+         Part.erase(0, 1);
+         }
+      // The next character didn't fit, it may need up to four bytes:
+      const size_t Length = DirectoryNameLength(Part);
+      std::string Text = ToUtf8(Part.c_str());
+      if (Length + 4 > size_t(DirectoryNameMax) && Length <= size_t(DirectoryNameMax)) {
+         if (Text[0] == '@') {
+            Mark += "@";
+            Text.erase(0, 1);
+            }
+         bool Known = false;
+         for (const char *s : { Recording->Info()->Title(), Recording->Info()->ShortText() }) {
+             std::string Title = ToUtf8(s);
+             if (!Known && !Text.empty() && Begins(Title, Text)) {
+                Known = true;
+                if (Title.size() > Text.size()) {
+                   Shortened = true;
+                   Text = Title;
+                   for (char &c : Text) {
+                       if (c == FOLDERDELIMCHAR || c == '\n')
+                          c = ' ';
+                       }
+                   }
+                }
+             }
+         if (!Known) {
+            Shortened = true;
+            Text.erase(Text.find_last_not_of(' ') + 1);
+            Text += "…";
+            }
+         }
+      Full += (Full.empty() ? "" : "~") + Mark + Text;
+      }
+  return Shortened ? Full : "";
+}
+
 static cJson RecordingJson(const cRecording *Recording)
 {
   cJson j;
   j.Add("id", Recording->Id()).Add("name", Recording->Name()).Add("start", Recording->Start());
+  std::string Name = FullName(Recording);
+  if (!Name.empty())
+     j.Object("fullName", JsonString(Name));
   int Length = Recording->LengthInSeconds();
   if (Length >= 0)
      j.Add("duration", Length);

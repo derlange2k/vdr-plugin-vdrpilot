@@ -131,14 +131,16 @@ function format({ width, height }) {
 
 function recording(r) {
   // VDR puts a % in front of the name of cut recordings and an @ in front of instant ones.
-  const parts = (r.name ?? '').split('~').map((part) => part.trim()).filter(Boolean);
+  // Its names may be shortened, fullName is for display then (plugin 0.20).
+  const name = r.fullName ?? r.name ?? '';
+  const parts = name.split('~').map((part) => part.trim()).filter(Boolean);
   const clean = (part) => part.replace(/^[%@]+/, '');
   const minutes = r.duration === undefined ? undefined : Math.round(r.duration / 60);
   return {
     id: r.id, date: date(r.start), duration: r.duration, name: r.name ?? '',
     isNew: r.new ?? false, hasErrors: r.errors ?? false,
     isCut: parts.some((part) => part.startsWith('%')),
-    title: clean(parts.at(-1) ?? r.name ?? ''),
+    fullName: name, title: clean(parts.at(-1) ?? name),
     folder: parts.length > 1 ? parts.slice(0, -1).map(clean).join(' / ') : undefined,
     length: minutes === undefined ? undefined : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`,
     format: format(r), hasDolby: r.dolby ?? false,

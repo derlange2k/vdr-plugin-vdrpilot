@@ -252,7 +252,7 @@ export function recordingsScreen() {
       ],
     }));
     const { compare } = orders[settings.recordingOrder] ?? orders.date;
-    const recordings = state.recordings.filter((r) => !search || i18n.contains(r.name, search))
+    const recordings = state.recordings.filter((r) => !search || i18n.contains(r.fullName, search))
       .sort((a, b) => compare(a, b) || b.date - a.date);
     showTiles(recordings);
     render(disk, state.disk && !search && state.recordings.length > 0 && diskBar(state.disk));

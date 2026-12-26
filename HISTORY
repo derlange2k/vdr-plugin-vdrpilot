@@ -139,3 +139,8 @@ VDR Plugin 'vdrpilot' Revision History
   available at http://<vdr>:3080/ without any option. --web=DIR is only needed for your
   own version, --web=off switches it off. If you have used --web with a copy of the
   repository vdrpilot-web, remove this option.
+
+2026-12-27: Version 0.20.0
+
+- Recordings have a "fullName" if VDR has shortened their name, which it does with --vfat
+  or --dirnames. The web app shows the full title, or "…" if it isn't known.

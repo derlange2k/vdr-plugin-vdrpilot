@@ -64,6 +64,10 @@ class Vdr:
             {"id": 3, "name": "Tagesschau", "start": evening - 180000, "duration": 24, "errors": True, "width": 720, "height": 576},
             {"id": 4, "name": "@Äpfel und Birnen~%Folge 10", "start": evening - 40000000, "duration": 1500, "new": True, "errors": True, "width": 1920, "height": 1080},
             {"id": 5, "name": "Radionacht", "start": evening - 270000, "duration": 7200},
+            {"id": 6, "name": "Filme~%Indiana Jones: Jäger des verlorenen S", "fullName": "Filme~%Indiana Jones: Jäger des verlorenen Schatzes",
+             "start": evening - 300000, "duration": 8748, "width": 3840, "height": 2160},
+            {"id": 7, "name": "Ein Titel, dessen Rest niemand mehr ken", "fullName": "Ein Titel, dessen Rest niemand mehr ken…",
+             "start": evening - 310000, "duration": 3600, "width": 1280, "height": 720},
         ]}
         self.scans = 1
         self.sessions = {}
@@ -177,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
         channel = next((c for c in vdr.channels if path[1:2] == [c["id"]]), None)
         number = int(path[1]) if len(path) > 1 and path[1].isdigit() else 0
         if get and path == ["info"]:
-            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.19.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.20.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
         if get and path == ["channels"]:
             return self.send({"channels": vdr.channels})
         if get and path == ["epg", "now"]:
