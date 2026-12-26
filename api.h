@@ -16,6 +16,7 @@ struct ApiRequest {
   std::string method;                      // GET, POST or DELETE
   std::vector<std::string> path;           // decoded, without the leading "api"
   std::map<std::string, std::string> args; // decoded
+  std::string body;                        // only for POST
   std::string address;                     // of the client, for the log
   const std::string &Arg(const std::string &Name) const
   {
@@ -27,7 +28,9 @@ struct ApiRequest {
 
 struct ApiReply {
   int status = 200;
-  std::string body = "{}\n"; // JSON
+  std::string body = "{}\n"; // JSON, unless there is another type
+  std::string type;          // if set, the content type
+  std::string fileName;      // if set, browsers save the body with this name
   std::string error;         // if set, 'message' explains it and 'body' is unused
   std::string message;
   static ApiReply Error(int Status, const std::string &Error, const std::string &Message)

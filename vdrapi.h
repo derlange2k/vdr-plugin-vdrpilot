@@ -31,6 +31,14 @@ private:
   bool AddFormat(cJson &Json, const cRecording *Recording);
   ApiReply Info(void);
   ApiReply Channels(void);
+  ApiReply ChannelList(void);
+  ApiReply ChannelData(const std::string &Id);
+  ApiReply NewEntry(const ApiRequest &Request);
+  ApiReply EditEntry(const std::string &Id, const ApiRequest &Request);
+  ApiReply MoveEntries(const ApiRequest &Request);
+  ApiReply DeleteEntries(const ApiRequest &Request);
+  ApiReply ExportChannels(void);
+  ApiReply ImportChannels(const ApiRequest &Request);
   ApiReply PresentEvents(size_t MaxText);
   ApiReply EventsAt(time_t Time, size_t MaxText);
   ApiReply Search(const std::string &Text, bool Descriptions);

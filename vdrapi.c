@@ -22,6 +22,10 @@
 #include "osd.h"
 #include "session.h"
 #include <algorithm>
+#include <ctype.h>
+#include <map>
+#include <memory>
+#include <set>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,18 +118,22 @@ static ApiReply ListReply(const char *Name, const std::string &List)
   return Reply("{\"" + std::string(Name) + "\":[" + List + "]}");
 }
 
-static std::string ChannelJson(const cChannel *Channel, const char *Group = NULL)
+static cJson ChannelObject(const cChannel *Channel)
 {
-  return cJson().Add("number", Channel->Number())
+  cJson j;
+  return j.Add("number", Channel->Number())
                 .Add("id", *Channel->GetChannelID().ToString())
                 .Add("name", Channel->Name())
                 .Add("shortName", Channel->ShortName())
                 .Add("provider", Channel->Provider())
                 .Add("source", *cSource::ToString(Channel->Source()))
                 .Flag("radio", !Channel->Vpid())
-                .Flag("encrypted", Channel->Ca() >= CA_ENCRYPTED_MIN)
-                .Add("group", Group)
-                .Get();
+                .Flag("encrypted", Channel->Ca() >= CA_ENCRYPTED_MIN);
+}
+
+static std::string ChannelJson(const cChannel *Channel, const char *Group = NULL)
+{
+  return ChannelObject(Channel).Add("group", Group).Get();
 }
 
 // The descriptions would make up most of a list of all channels, so such a list has
@@ -201,6 +209,12 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
         return Info();
      if (p.size() == 1 && What == "channels")
         return Channels();
+     if (p.size() == 1 && What == "channels.conf")
+        return ExportChannels();
+     if (p.size() == 1 && What == "channellist")
+        return ChannelList();
+     if (p.size() == 2 && What == "channellist")
+        return ChannelData(p[1]);
      if (p.size() == 2 && What == "epg")
         return p[1] == "now" ? PresentEvents(TextSize(Request)) : Schedule(p[1]);
      if (p.size() == 3 && What == "epg" && p[1] == "at") {
@@ -224,6 +238,12 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
         return PressKey(p[1]);
      if (Post && p.size() == 2 && What == "channel")
         return SwitchChannel(p[1]);
+     if (Post && p.size() == 1 && What == "channels.conf")
+        return ImportChannels(Request);
+     if (Post && p.size() == 1 && What == "channellist")
+        return NewEntry(Request);
+     if (Post && p.size() == 2 && What == "channellist")
+        return p[1] == "move" ? MoveEntries(Request) : p[1] == "delete" ? DeleteEntries(Request) : EditEntry(p[1], Request);
      if (Post && p.size() == 1 && What == "timers")
         return NewTimer(Request);
      if (Post && p.size() == 2 && What == "timers")
@@ -260,6 +280,517 @@ ApiReply cVdrApi::Channels(void)
          Group = Channel->Name();
       }
   return ListReply("channels", List);
+}
+
+// --- List of channels with its groups --------------------------------------
+
+typedef std::vector<cChannel *> tEntries;
+
+// Channels have an ID of their own, groups get one from their position and text. So
+// it's no longer valid if the group has been changed or another one was put before it.
+static std::string EntryId(const cChannel *Channel, int &Groups)
+{
+  if (!Channel->GroupSep())
+     return *Channel->GetChannelID().ToString();
+  uint32_t Hash = 2166136261u;
+  cString Line = Channel->ToText();
+  for (const char *s = Line; *s; s++)
+      Hash = (Hash ^ (unsigned char)*s) * 16777619u;
+  return *cString::sprintf("group-%d-%08x", ++Groups, Hash);
+}
+
+static tEntries Entries(cChannels *Channels)
+{
+  tEntries List;
+  for (cChannel *Channel = Channels->First(); Channel; Channel = Channels->Next(Channel))
+      List.push_back(Channel);
+  return List;
+}
+
+static cChannel *FindEntry(const tEntries &List, const std::string &Id)
+{
+  int Groups = 0;
+  for (cChannel *Channel : List) {
+      if (EntryId(Channel, Groups) == Id)
+         return Channel;
+      }
+  return NULL;
+}
+
+static bool Contains(const tEntries &List, const cChannel *Channel)
+{
+  return std::find(List.begin(), List.end(), Channel) != List.end();
+}
+
+static std::vector<std::string> SplitText(const std::string &s, char Delimiter)
+{
+  std::vector<std::string> Parts;
+  size_t Begin = 0;
+  for (size_t End; (End = s.find(Delimiter, Begin)) != std::string::npos; Begin = End + 1)
+      Parts.push_back(s.substr(Begin, End - Begin));
+  Parts.push_back(s.substr(Begin));
+  return Parts;
+}
+
+// The entries with the comma separated IDs, in the order of the list. False if one is missing.
+// Ids come as the content of the request, thousands of them were too long for its address.
+static bool FindEntries(const tEntries &List, const std::string &Ids, tEntries &Found)
+{
+  std::vector<std::string> Parts = SplitText(Ids, ',');
+  std::set<std::string> Wanted(Parts.begin(), Parts.end());
+  int Groups = 0;
+  for (cChannel *Channel : List) {
+      if (Wanted.count(EntryId(Channel, Groups)))
+         Found.push_back(Channel);
+      }
+  return Found.size() == Wanted.size();
+}
+
+// Makes List the list of channels. The channels in Removed are deleted, all others that
+// were there before must be part of List. Does the same as VDR's menu "Channels".
+static void Rearrange(cChannels *Channels, const tEntries &List, const tEntries &Removed = tEntries())
+{
+  const int OldNumber = cDevice::CurrentChannel();
+  cChannel *Old = Channels->GetByNumber(OldNumber);
+  cChannel *Current = Old;
+  std::set<cChannel *> Gone(Removed.begin(), Removed.end());
+  if (Current && Gone.count(Current)) {
+     auto Usable = [&](cChannel *c) { return !c->GroupSep() && !Gone.count(c); };
+     while (Current && !Usable(Current))
+           Current = Channels->Next(Current);
+     if (!Current) {
+        for (Current = Old; Current && !Usable(Current); )
+            Current = Channels->Prev(Current);
+        }
+     }
+  for (cChannel *Channel : Removed)
+      Channels->Del(Channel);
+  while (cChannel *Channel = Channels->First())
+        Channels->cListBase::Del(Channel, false);
+  for (cChannel *Channel : List)
+      Channels->Add(Channel);
+  Channels->ReNumber();
+  Channels->SetModifiedByUser();
+  Channels->SetModified();
+  if (Current && cDevice::PrimaryDevice()) {
+     if (Current != Old && (!cDevice::PrimaryDevice()->Replaying() || cDevice::PrimaryDevice()->Transferring()))
+        Channels->SwitchTo(Current->Number());
+     else if (Current->Number() != OldNumber)
+        cDevice::SetCurrentChannel(Current->Number());
+     }
+}
+
+// The fields of a line in channels.conf after the name:
+static const struct { const char *name; const char *characters; int max; } ChannelFields[] = {
+  { "frequency",  "0123456789", 999999999 },
+  { "parameters", NULL, 0 },
+  { "source",     NULL, 0 },
+  { "symbolRate", "0123456789", 999999999 },
+  { "video",      "0123456789+=", 0 },
+  { "audio",      NULL, 0 },
+  { "teletext",   NULL, 0 },
+  { "ca",         "0123456789abcdefABCDEF,", 0 },
+  { "sid",        "0123456789", 65535 },
+  { "nid",        "0123456789", 65535 },
+  { "tid",        "0123456789", 65535 },
+  { "rid",        "0123456789", 65535 },
+  };
+static const size_t NumChannelFields = sizeof(ChannelFields) / sizeof(*ChannelFields);
+
+struct ChannelText {
+  std::string name, shortName, provider;
+  std::vector<std::string> fields = std::vector<std::string>(NumChannelFields, "0");
+};
+
+static ChannelText SplitChannel(const cChannel *Channel)
+{
+  // Not from the channel's functions, whose names may contain the source.
+  ChannelText Text;
+  std::vector<std::string> Parts = SplitText(*Channel->ToText(), ':');
+  std::string Name = Parts[0];
+  std::replace(Name.begin(), Name.end(), '|', ':');
+  size_t p = Name.find(';');
+  if (p != std::string::npos) {
+     Text.provider = Name.substr(p + 1);
+     Name.erase(p);
+     }
+  p = Name.rfind(',');
+  if (p != std::string::npos) {
+     Text.shortName = Name.substr(p + 1);
+     Name.erase(p);
+     }
+  Text.name = Name;
+  for (size_t i = 0; i < NumChannelFields && i + 1 < Parts.size(); i++)
+      Text.fields[i] = Parts[i + 1];
+  return Text;
+}
+
+// Replaces characters that have a meaning in channels.conf, and spaces around the text.
+static std::string CleanName(const std::string &Utf8, const char *Forbidden = "")
+{
+  std::string s = FromUtf8(Utf8);
+  for (char &c : s) {
+      if ((unsigned char)c < ' ' || strchr(Forbidden, c))
+         c = ' ';
+      else if (c == ':')
+         c = '|';
+      }
+  s.erase(0, s.find_first_not_of(' '));
+  s.erase(s.find_last_not_of(' ') + 1);
+  return s;
+}
+
+static ApiReply BadChannel(const std::string &Message)
+{
+  return ApiReply::Error(400, "bad_channel", Message);
+}
+
+// Changes what is given and makes a channel of it.
+static ApiReply ParseChannel(ChannelText Text, const ApiRequest &Request, cChannel &Channel)
+{
+  auto Given = [&](const char *Name) { return Request.args.count(Name) > 0; };
+  // The rest has no characters to be replaced, except for what VDR has written itself.
+  std::string Name = CleanName(Given("name") ? Request.Arg("name") : ToUtf8(Text.name.c_str()), ";");
+  std::string ShortName = CleanName(Given("shortName") ? Request.Arg("shortName") : ToUtf8(Text.shortName.c_str()), ",;");
+  std::string Provider = CleanName(Given("provider") ? Request.Arg("provider") : ToUtf8(Text.provider.c_str()));
+  if (Name.empty())
+     return BadChannel("name: missing");
+  std::string Line = Name;
+  if (!ShortName.empty() || Name.find(',') != std::string::npos)
+     Line += "," + ShortName;
+  if (!Provider.empty())
+     Line += ";" + Provider;
+  for (size_t i = 0; i < NumChannelFields; i++) {
+      const auto &Field = ChannelFields[i];
+      std::string Value = Given(Field.name) ? Request.Arg(Field.name) : Text.fields[i];
+      if (Value.empty())
+         Value = "0";
+      bool Ok = Value.size() < 200;
+      for (unsigned char c : Value)
+          Ok = Ok && c > ' ' && c < 0x7F && c != ':' && (!Field.characters || strchr(Field.characters, c));
+      if (Field.max)
+         Ok = Ok && Value.size() < 10 && atoi(Value.c_str()) <= Field.max;
+      else if (i >= 4 && i <= 6) // PIDs
+         Ok = Ok && isdigit((unsigned char)Value[0]);
+      if (!Ok)
+         return BadChannel(std::string(Field.name) + ": invalid value");
+      Line += ":" + Value;
+      }
+  if (Request.args.count("sid") && atoi(Request.Arg("sid").c_str()) == 0)
+     return BadChannel("sid: missing");
+  // VDR would accept any letter:
+  if (Request.args.count("source") && Request.Arg("source") != Text.fields[2] && Sources.Count() && !Sources.Get(cSource::FromString(Request.Arg("source").c_str())))
+     return BadChannel("source: not in sources.conf");
+  if (!Channel.Parse(Line.c_str()) || Channel.GroupSep())
+     return BadChannel("VDR doesn't accept this channel");
+  if (!Channel.Frequency() && (Channel.IsSat() || Channel.IsCable() || Channel.IsTerr()))
+     return BadChannel("frequency: missing");
+  return ApiReply();
+}
+
+// A group begins with a separator. With a number, the following channels are counted from there.
+static ApiReply ParseGroup(const cChannel *Old, const ApiRequest &Request, cChannel &Group)
+{
+  std::string Name = Request.args.count("name") || !Old ? CleanName(Request.Arg("name")) : Old->Name();
+  std::string Number = Request.args.count("number") || !Old ? Request.Arg("number") : std::to_string(Old->Number());
+  if (Number.size() > 6 || Number.find_first_not_of("0123456789") != std::string::npos)
+     return ApiReply::Error(400, "bad_group", "number: invalid value");
+  const int n = atoi(Number.c_str());
+  if (n == 0)
+     Name.erase(0, Name.find_first_not_of("@ ")); // would become a number when read again
+  if (Name.empty() && n == 0)
+     return ApiReply::Error(400, "bad_group", "name: missing");
+  if (!Group.Parse(((n ? ":@" + std::to_string(n) + " " : ":") + Name).c_str()))
+     return ApiReply::Error(400, "bad_group", "VDR doesn't accept this group");
+  return ApiReply();
+}
+
+static ApiReply EntryReply(cChannels *Channels, const cChannel *Channel)
+{
+  int Groups = 0;
+  for (const cChannel *c = Channels->First(); c; c = Channels->Next(c)) {
+      std::string Id = EntryId(c, Groups);
+      if (c == Channel)
+         return Reply(cJson().Add("id", Id.c_str()).Get());
+      }
+  return ApiReply();
+}
+
+ApiReply cVdrApi::ChannelList(void)
+{
+  std::string List;
+  std::string SourceList;
+  int Groups = 0;
+  LOCK_TIMERS_READ;
+  LOCK_CHANNELS_READ;
+  for (const cChannel *Channel = Channels->First(); Channel; Channel = Channels->Next(Channel)) {
+      if (Channel->GroupSep()) {
+         cJson j;
+         j.Add("id", EntryId(Channel, Groups).c_str()).Flag("group", true).Add("name", Channel->Name());
+         if (Channel->Number())
+            j.Add("number", Channel->Number());
+         AddTo(List, j.Get());
+         }
+      else
+         AddTo(List, ChannelObject(Channel).Flag("timer", Timers->UsesChannel(Channel)).Get());
+      }
+  for (const cSource *Source = Sources.First(); Source; Source = Sources.Next(Source))
+      AddTo(SourceList, cJson().Add("id", *cSource::ToString(Source->Code())).Add("name", Source->Description()).Get());
+  return Reply(cJson().Object("entries", "[" + List + "]").Object("sources", "[" + SourceList + "]").Get());
+}
+
+// All data of a channel as in channels.conf, to change it.
+ApiReply cVdrApi::ChannelData(const std::string &Id)
+{
+  LOCK_CHANNELS_READ;
+  const cChannel *Channel = FindChannel(Channels, Id);
+  if (!Channel)
+     return UnknownChannel();
+  ChannelText Text = SplitChannel(Channel);
+  cJson j;
+  j.Add("id", Id.c_str()).Add("name", Text.name.c_str()).Add("shortName", Text.shortName.c_str()).Add("provider", Text.provider.c_str());
+  for (size_t i = 0; i < NumChannelFields; i++)
+      j.Add(ChannelFields[i].name, Text.fields[i].c_str());
+  return Reply(j.Get());
+}
+
+ApiReply cVdrApi::NewEntry(const ApiRequest &Request)
+{
+  LOCK_CHANNELS_WRITE;
+  Channels->SetExplicitModify();
+  tEntries List = Entries(Channels);
+  auto Position = List.end();
+  if (!Request.Arg("before").empty()) {
+     Position = std::find(List.begin(), List.end(), FindEntry(List, Request.Arg("before")));
+     if (Position == List.end())
+        return Changed();
+     }
+  std::unique_ptr<cChannel> New(new cChannel);
+  ApiReply r = Request.Arg("group") == "1" ? ParseGroup(NULL, Request, *New) : ParseChannel(ChannelText(), Request, *New);
+  if (!r.error.empty())
+     return r;
+  if (!New->GroupSep() && !Channels->HasUniqueChannelID(New.get()))
+     return ApiReply::Error(409, "duplicate_channel", "there already is a channel with these data");
+  cChannel *Channel = New.release();
+  List.insert(Position, Channel);
+  Rearrange(Channels, List);
+  isyslog("vdrpilot: %s added channel %d %s", Request.address.c_str(), Channel->Number(), *Channel->ToText());
+  return EntryReply(Channels, Channel);
+}
+
+ApiReply cVdrApi::EditEntry(const std::string &Id, const ApiRequest &Request)
+{
+  LOCK_CHANNELS_WRITE;
+  Channels->SetExplicitModify();
+  tEntries List = Entries(Channels);
+  cChannel *Channel = FindEntry(List, Id);
+  if (!Channel)
+     return Changed();
+  cChannel New;
+  ApiReply r = Channel->GroupSep() ? ParseGroup(Channel, Request, New) : ParseChannel(SplitChannel(Channel), Request, New);
+  if (!r.error.empty())
+     return r;
+  if (!New.GroupSep() && !Channels->HasUniqueChannelID(&New, Channel))
+     return ApiReply::Error(409, "duplicate_channel", "there already is a channel with these data");
+  if (strcmp(*New.ToText(), *Channel->ToText()) != 0) {
+     const int Number = Channel->Number(); // until all are numbered again
+     *Channel = New;
+     if (!Channel->GroupSep())
+        Channel->SetNumber(Number);
+     Rearrange(Channels, List);
+     isyslog("vdrpilot: %s edited channel %d %s", Request.address.c_str(), Channel->Number(), *Channel->ToText());
+     }
+  return EntryReply(Channels, Channel);
+}
+
+ApiReply cVdrApi::MoveEntries(const ApiRequest &Request)
+{
+  LOCK_CHANNELS_WRITE;
+  Channels->SetExplicitModify();
+  tEntries List = Entries(Channels), Moved;
+  const std::string &Before = Request.Arg("before");
+  const cChannel *Target = Before.empty() ? NULL : FindEntry(List, Before);
+  if (!FindEntries(List, Request.body, Moved) || (!Before.empty() && !Target))
+     return Changed();
+  if (Contains(Moved, Target))
+     return ApiReply::Error(400, "bad_position", "before must not be one of the moved entries");
+  std::set<cChannel *> Moving(Moved.begin(), Moved.end());
+  tEntries New;
+  for (cChannel *Channel : List) {
+      if (Channel == Target)
+         New.insert(New.end(), Moved.begin(), Moved.end());
+      if (!Moving.count(Channel))
+         New.push_back(Channel);
+      }
+  if (!Target)
+     New.insert(New.end(), Moved.begin(), Moved.end());
+  if (New != List) {
+     Rearrange(Channels, New);
+     isyslog("vdrpilot: %s moved %d channels", Request.address.c_str(), int(Moved.size()));
+     }
+  return ApiReply();
+}
+
+ApiReply cVdrApi::DeleteEntries(const ApiRequest &Request)
+{
+  LOCK_TIMERS_READ; // must be locked before the channels
+  LOCK_CHANNELS_WRITE;
+  Channels->SetExplicitModify();
+  tEntries List = Entries(Channels), Removed, Rest;
+  if (!FindEntries(List, Request.body, Removed))
+     return Changed();
+  std::set<cChannel *> Gone(Removed.begin(), Removed.end());
+  bool Any = false;
+  for (cChannel *Channel : List) {
+      if (!Gone.count(Channel)) {
+         Rest.push_back(Channel);
+         Any |= !Channel->GroupSep();
+         }
+      else if (!Channel->GroupSep() && Timers->UsesChannel(Channel))
+         return ApiReply::Error(409, "channel_used", ToUtf8(Channel->Name()));
+      }
+  if (!Any)
+     return ApiReply::Error(409, "last_channel", "VDR needs at least one channel");
+  const int n = Removed.size();
+  Rearrange(Channels, Rest, Removed);
+  isyslog("vdrpilot: %s deleted %d channels", Request.address.c_str(), n);
+  return ApiReply();
+}
+
+ApiReply cVdrApi::ExportChannels(void)
+{
+  ApiReply r;
+  r.type = "text/plain; charset=utf-8";
+  r.fileName = "channels.conf";
+  r.body.clear();
+  LOCK_CHANNELS_READ;
+  for (const cChannel *Channel = Channels->First(); Channel; Channel = Channels->Next(Channel))
+      r.body += ToUtf8(*Channel->ToText()) + "\n";
+  return r;
+}
+
+// The text of a file as VDR would read it. Old files may not be in UTF-8.
+static std::string ImportText(const std::string &Body)
+{
+  std::string s = Body.compare(0, 3, "\xEF\xBB\xBF") == 0 ? Body.substr(3) : Body;
+  if (ValidUtf8(s) != s) {
+     cCharSetConv Conv("ISO-8859-1", "UTF-8");
+     s = Conv.Convert(s.c_str());
+     }
+  return FromUtf8(s);
+}
+
+// Reads a channels.conf. By default it replaces the list, with "add" only those channels
+// that are missing get appended. With "test" nothing is changed. Existing channels are
+// kept as objects, because timers refer to them.
+ApiReply cVdrApi::ImportChannels(const ApiRequest &Request)
+{
+  const bool Add = Request.Arg("add") == "1";
+  const bool Test = Request.Arg("test") == "1";
+  if (Request.body.find('\0') != std::string::npos)
+     return ApiReply::Error(400, "bad_line", "line 1: not a text file");
+  std::vector<std::unique_ptr<cChannel>> Parsed;
+  std::set<std::string> Ids;
+  int Duplicates = 0, NumChannels = 0, Line = 0;
+  for (std::string &s : SplitText(ImportText(Request.body), '\n')) {
+      Line++;
+      s.erase(s.find_last_not_of(" \t\r") + 1);
+      s.erase(0, s.find_first_not_of(" \t"));
+      if (s.empty())
+         continue;
+      std::unique_ptr<cChannel> Channel(new cChannel);
+      if (!Channel->Parse(s.c_str()))
+         return ApiReply::Error(400, "bad_line", "line " + std::to_string(Line) + ": not a channel");
+      if (!Channel->GroupSep()) {
+         if (!Ids.insert(*Channel->GetChannelID().ToString()).second) {
+            Duplicates++;
+            continue;
+            }
+         NumChannels++;
+         }
+      Parsed.push_back(std::move(Channel));
+      }
+  if (!NumChannels)
+     return ApiReply::Error(400, "no_channels", "there are no channels in this file");
+
+  LOCK_TIMERS_READ;
+  LOCK_CHANNELS_WRITE;
+  Channels->SetExplicitModify();
+  const tEntries Old = Entries(Channels);
+  std::map<std::string, cChannel *> Existing;
+  for (cChannel *Channel : Old) {
+      if (!Channel->GroupSep())
+         Existing[*Channel->GetChannelID().ToString()] = Channel;
+      }
+  tEntries List, Removed, Kept;
+  int Added = 0;
+  std::vector<std::pair<cChannel *, cChannel *>> Updates; // existing channel, new data
+  std::vector<std::unique_ptr<cChannel>> New;             // to be deleted if nothing is changed
+  if (Add) {
+     List = Old;
+     std::unique_ptr<cChannel> Group;
+     for (auto &c : Parsed) {
+         if (c->GroupSep())
+            Group = std::move(c);
+         else if (!Existing.count(*c->GetChannelID().ToString())) {
+            if (Group) { // only those with new channels
+               List.push_back(Group.get());
+               New.push_back(std::move(Group));
+               }
+            List.push_back(c.get());
+            New.push_back(std::move(c));
+            Added++;
+            }
+         }
+     }
+  else {
+     for (auto &c : Parsed) {
+         auto i = c->GroupSep() ? Existing.end() : Existing.find(*c->GetChannelID().ToString());
+         if (i != Existing.end()) {
+            List.push_back(i->second);
+            Updates.push_back({ i->second, c.get() });
+            Existing.erase(i);
+            }
+         else {
+            Added += !c->GroupSep();
+            List.push_back(c.get());
+            New.push_back(std::move(c));
+            }
+         }
+     for (cChannel *Channel : Old) {
+         if (Channel->GroupSep())
+            Removed.push_back(Channel);
+         else if (Existing.count(*Channel->GetChannelID().ToString()))
+            (Timers->UsesChannel(Channel) ? Kept : Removed).push_back(Channel);
+         }
+     List.insert(List.end(), Kept.begin(), Kept.end());
+     }
+  int Lost = 0;
+  for (cChannel *Channel : Removed)
+      Lost += !Channel->GroupSep();
+  cJson j;
+  j.Add("channels", NumChannels).Add("added", Added).Add("removed", Lost).Add("kept", int(Kept.size())).Add("duplicates", Duplicates);
+  if (Test || (Add && !Added))
+     return Reply(j.Get());
+  if (const char *FileName = Channels->FileName()) {
+     cString Backup = cString::sprintf("%s.vdrpilot", FileName);
+     cSafeFile f(Backup);
+     bool Ok = f.Open();
+     for (cChannel *Channel : Old)
+         Ok = Ok && Channel->Save(f);
+     if (!f.Close() || !Ok)
+        return ApiReply::Error(500, "no_backup", "can't write a backup of the present channels");
+     }
+  for (auto &u : Updates) {
+      const int Number = u.first->Number();
+      *u.first = *u.second;
+      u.first->SetNumber(Number);
+      }
+  for (auto &c : New)
+      c.release();
+  Rearrange(Channels, List, Removed);
+  isyslog("vdrpilot: %s imported channels, %d added, %d removed", Request.address.c_str(), Added, Lost);
+  return Reply(j.Get());
 }
 
 ApiReply cVdrApi::PresentEvents(size_t MaxText)

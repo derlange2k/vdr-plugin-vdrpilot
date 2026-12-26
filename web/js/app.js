@@ -5,6 +5,7 @@ import * as store from './store.js';
 import { alertDialog, h, icon, parents } from './ui.js';
 import * as player from './views/player.js';
 import { channelScreen, eventScreen, nowScreen, repeatsScreen } from './views/now.js';
+import { channelsScreen } from './views/channels.js';
 import { recordingScreen, recordingsScreen } from './views/recordings.js';
 import { remoteScreen } from './views/remote.js';
 import { settingsScreen } from './views/settings.js';
@@ -15,6 +16,7 @@ const routes = [
   [/^now\/([^/]+)$/, channelScreen],
   [/^now\/([^/]+)\/(\d+)$/, eventScreen],
   [/^now\/([^/]+)\/(\d+)\/repeats$/, repeatsScreen],
+  [/^channels$/, channelsScreen],
   [/^timers$/, timersScreen],
   [/^recordings$/, recordingsScreen],
   [/^recordings\/(\d+)$/, recordingScreen],
@@ -74,7 +76,8 @@ async function main() {
   document.body.replaceChildren(
     h('nav', { 'aria-label': 'VDR Pilot' },
       h('div', { class: 'brand', 'aria-hidden': 'true' }, h('img', { src: 'icons/icon.svg', alt: '', width: 40, height: 40 }), 'VDR Pilot'),
-      tab('now', t('Jetzt'), 'tv'), tab('timers', t('Timer'), 'timer'), tab('recordings', t('Aufnahmen'), 'film'),
+      tab('now', t('Jetzt'), 'tv'), tab('channels', t('Kanäle'), 'list'),
+      tab('timers', t('Timer'), 'timer'), tab('recordings', t('Aufnahmen'), 'film'),
       tab('remote', t('Remote'), 'remote'), tab('settings', t('Einstellungen'), 'gear')),
     h('main'));
 

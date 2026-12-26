@@ -47,6 +47,10 @@ export const state = {
   /** Time selected for "Jetzt", undefined shows the present programmes. */
   guideTime: undefined,
   guideTimeEvents: new Map(),
+  /** Channels and separators to be changed, and why there are none. */
+  channelEntries: [],
+  channelSources: [],
+  channelListError: undefined,
   timers: [],
   hasLoadedTimers: false,
   recordings: [],
@@ -88,6 +92,7 @@ function update(changes) {
 let showAlert = () => {};
 export const onAlert = (handler) => { showAlert = handler; };
 export const alert = (message) => showAlert(message);
+export const notify = (message) => showAlert(message, t('Fertig'));
 
 /** Is the player open? The picture of the remote control is covered then. */
 export const player = { isActive: () => false };
@@ -308,6 +313,75 @@ export async function switchTo(channel) {
 export function neighbor(channel, offset) {
   const index = state.channels.findIndex((c) => c.id === channel.id);
   return index < 0 ? undefined : state.channels[(index + offset + state.channels.length) % state.channels.length];
+}
+
+// --- List of channels ---
+
+export async function loadChannelList() {
+  try {
+    const { entries, sources } = await run(vdr.channelList);
+    update({ channelEntries: entries, channelSources: sources, channelListError: undefined });
+  } catch (error) {
+    update({ channelListError: error.message });
+    if (state.channelEntries.length) report(error);
+  }
+}
+
+/** Shows an error, and the list as it is now either way. Returns the result. */
+async function changeChannels(request) {
+  let result;
+  try {
+    result = await run(request) ?? true;
+    vibrate(20);
+  } catch (error) {
+    report(error);
+  }
+  await reloadChannels();
+  return result;
+}
+
+async function reloadChannels() {
+  await loadChannelList();
+  try {
+    update({ channels: await run(vdr.channels) }); // for the programme guide
+    await refreshCurrentChannel(true);
+  } catch {
+    // Connection problems are already shown.
+  }
+}
+
+export async function channelData(entry) {
+  try {
+    return await run(() => vdr.channelData(entry));
+  } catch (error) {
+    report(error);
+  }
+}
+
+/** Returns the error message if it fails. */
+export async function saveChannelEntry(entry, values, before) {
+  try {
+    await run(() => vdr.saveChannelEntry(entry, values, before));
+    vibrate(20);
+  } catch (error) {
+    if (error.code === 'changed') await loadChannelList();
+    return error.message;
+  }
+  await reloadChannels();
+  return undefined;
+}
+
+export const moveChannelEntries = (entries, before) => changeChannels(() => vdr.moveChannelEntries(entries, before));
+export const deleteChannelEntries = (entries) => changeChannels(() => vdr.deleteChannelEntries(entries));
+
+/** Returns the numbers of channels, added, removed and kept ones, or undefined if it fails. */
+export async function importChannels(file, options) {
+  if (!options.isTest) return changeChannels(() => vdr.importChannels(file, options));
+  try {
+    return await run(() => vdr.importChannels(file, options));
+  } catch (error) {
+    report(error);
+  }
 }
 
 // --- Timers ---

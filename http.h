@@ -32,6 +32,8 @@ private:
     std::string forwardedHost; // the same if there is a reverse proxy
     std::string origin;    // the web page that has sent this request
     std::string knownTag;  // of the file the client already has
+    std::string body;
+    bool badBody = false;  // too large, incomplete or without a length
   };
   struct Response {
     int status = 200;

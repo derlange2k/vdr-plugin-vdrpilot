@@ -79,6 +79,13 @@ const paths = {
   'disk': 'M4 13.500h16v6H4zM4 13.500L6.500 5h11L20 13.500M16.500 16.500h.01',
   'paused': 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M10 9v6M14 9v6',
   'pencil': 'M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19zM14 6.500l3.500 3.500',
+  'grip': 'M9 6.5h.01M15 6.5h.01M9 12h.01M15 12h.01M9 17.5h.01M15 17.5h.01',
+  'separator': 'M3 12h18M8 6h8M8 18h8',
+  'swap-vertical': 'M8 20V5M4.5 8.5L8 5l3.5 3.5M16 4v15M12.5 15.5L16 19l3.5-3.5',
+  'export': 'M12 15V3.5M8 7l4-4 4 4M6 11H5v9.5h14V11h-1',
+  'import': 'M12 3v11.5M8 11l4 4 4-4M6 9H5v11.5h14V9h-1',
+  'copy': 'M8.5 8.5H20V20H8.5zM15.5 8.500V4H4v11.500h4.500',
+  'lock': 'M6 10.500h12V20H6zM8.500 10.500V7.500a3.500 3.500 0 0 1 7 0v3',
   'more': 'M5.5 12h.01M12 12h.01M18.5 12h.01',
 };
 
@@ -145,8 +152,8 @@ function open(dialog, onclose) {
   dialog.showModal();
 }
 
-export function alertDialog(message) {
-  const dialog = h('dialog', { class: 'alert', role: 'alertdialog' }, h('h2', null, t('Fehler')), h('p', null, message),
+export function alertDialog(message, title = t('Fehler')) {
+  const dialog = h('dialog', { class: 'alert', role: 'alertdialog' }, h('h2', null, title), h('p', null, message),
     h('div', { class: 'actions' }, button('OK', { className: 'prominent', onclick: () => dialog.close() })));
   open(dialog);
 }

@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.20.1** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.21.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -23,7 +23,7 @@ Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of v
 |---|---|
 | Base address | `http://<vdr>:3080` (the port can be changed in the plugin's setup) |
 | Protocol | HTTP/1.1 with keep-alive, IPv4 only, no HTTPS (use a reverse proxy for that) |
-| Parameters | Always in the address, never in a request body. Bodies are not read. |
+| Parameters | Always in the address. Only a few POST requests have a body, which is mentioned there. (0.21.0) It needs a `Content-Length` and may have at most 4 MB. |
 | Replies | JSON in UTF-8, unless stated otherwise |
 | Times | Seconds since 1970-01-01 00:00 UTC |
 | Durations | Seconds |
@@ -56,6 +56,14 @@ Two more checks protect against web pages that try to control VDR:
 |---|---|---|---|
 | GET | [`/api/info`](#get-apiinfo) | Versions, name and current channel | 0.3.0 |
 | GET | [`/api/channels`](#get-apichannels) | Channel list | 0.3.0 |
+| GET | [`/api/channellist`](#get-apichannellist) | Channel list with separators, to edit it | 0.21.0 |
+| GET | [`/api/channellist/<id>`](#get-apichannellistid) | All data of a channel | 0.21.0 |
+| POST | [`/api/channellist`](#post-apichannellist) | Add a channel or a separator | 0.21.0 |
+| POST | [`/api/channellist/<id>`](#post-apichannellistid) | Change a channel or a separator | 0.21.0 |
+| POST | [`/api/channellist/move`](#post-apichannellistmove) | Move entries | 0.21.0 |
+| POST | [`/api/channellist/delete`](#post-apichannellistdelete) | Delete entries | 0.21.0 |
+| GET | [`/api/channels.conf`](#get-apichannelsconf) | Export the channel list | 0.21.0 |
+| POST | [`/api/channels.conf`](#post-apichannelsconf) | Import a channel list | 0.21.0 |
 | GET | [`/api/epg/now`](#get-apiepgnow) | Present programme of all channels | 0.3.0 |
 | GET | [`/api/epg/at/<time>`](#get-apiepgattime) | Programme of all channels at a given time | 0.4.0 |
 | GET | [`/api/epg/<channel>`](#get-apiepgchannel) | Schedule of one channel | 0.3.0 |
@@ -154,7 +162,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.20.1","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.21.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -177,6 +185,116 @@ All channels in the order of VDR's channel list. Group separators aren't listed 
 {"number":2,"id":"S19.2E-1-1011-11110","name":"ZDF HD","provider":"ZDFvision","source":"S19.2E","group":"Main channels"}
 ]}
 ```
+
+### GET /api/channellist
+
+The complete channel list with its group separators, to edit it. (0.21.0)
+
+```json
+{"entries":[
+{"id":"group-1-5f0c1a2b","group":true,"name":"Main channels"},
+{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E","timer":true},
+{"id":"group-2-91d3e077","group":true,"name":"Radio","number":100},
+{"number":100,"id":"S19.2E-1-1093-28400","name":"Bayern 1","provider":"ARD BR","source":"S19.2E","radio":true}
+],
+"sources":[{"id":"S19.2E","name":"Astra 1KR/1L/1M/1N"}]}
+```
+
+Channels have the fields of a [Channel](#channel) without `group`, and `timer` if a timer uses them. Separators have:
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | string | ID of the separator. It changes with its name, its number and the number of separators above it. |
+| `group` | `true` | This is a separator |
+| `name` | string, optional | Name of the group |
+| `number` | number, optional | The channels below are counted from this number (`:@100` in `channels.conf`) |
+
+`sources` are the sources from VDR's `sources.conf`.
+
+If an ID isn't valid any more, all requests below that change the list reply with `409 changed` and change nothing. Load the list again then.
+
+### GET /api/channellist/\<id\>
+
+All data of a channel. The values are strings and correspond to the fields of a line in VDR's `channels.conf`, see `man 5 vdr`. (0.21.0)
+
+```json
+{"id":"S19.2E-1-1019-10301","name":"Das Erste HD","shortName":"","provider":"ARD","frequency":"11494","parameters":"HC23M5O35S1","source":"S19.2E","symbolRate":"22000","video":"5101=27","audio":"5102=deu@3,5103=mis@3;5106=deu@106","teletext":"5104","ca":"0","sid":"10301","nid":"1","tid":"1019","rid":"0"}
+```
+
+### POST /api/channellist
+
+Adds a channel or a separator. (0.21.0)
+
+| Parameter | Description |
+|---|---|
+| `before` | Optional. ID of the entry before which it is inserted, otherwise it is added at the end |
+| `group` | `1` for a separator |
+| `name` | Name. Optional for a separator with a `number` |
+| `number` | Optional, only for a separator: count the channels below from this number |
+| `shortName`, `provider`, `frequency`, `parameters`, `source`, `symbolRate`, `video`, `audio`, `teletext`, `ca`, `sid`, `nid`, `tid`, `rid` | Only for a channel, same fields as above. `source`, `sid` and `frequency` are required. |
+
+Reply: `{"id":"…"}` with the ID of the new entry.
+
+```sh
+curl -X POST 'http://vdr:3080/api/channellist?group=1&name=News&before=S19.2E-1-1019-10301'
+```
+
+`400 bad_channel` has the name of the wrong field in its `message`: `<field>: invalid value`, `<field>: missing` or `source: not in sources.conf`. `409 duplicate_channel` means that there already is a channel with the same source, NID, TID, SID and RID.
+
+### POST /api/channellist/\<id\>
+
+Changes a channel or a separator. The parameters are the same as above except for `before` and `group`; what isn't given remains as it is. Reply: `{"id":"…"}`, the ID may be a new one. Timers keep their channel. (0.21.0)
+
+Depending on its setup ("DVB/Update channels"), VDR updates names, PIDs and other data from what the channel sends.
+
+### POST /api/channellist/move
+
+Moves entries. The request body has their IDs, separated by commas. They keep the order they have in the list. (0.21.0)
+
+| Parameter | Description |
+|---|---|
+| `before` | Optional. ID of the entry before which they are put, otherwise they are put at the end. It must not be one of the moved entries. |
+
+```sh
+curl -X POST --data 'S19.2E-1-1019-10301,S19.2E-1-1011-11110' 'http://vdr:3080/api/channellist/move?before=S19.2E-1-1010-11150'
+```
+
+### POST /api/channellist/delete
+
+Deletes entries. The request body has their IDs, separated by commas. Either all of them are deleted or none. If a separator is deleted, the channels below it remain. (0.21.0)
+
+Errors: `409 channel_used` if a timer uses one of the channels, `message` is the name of this channel then. `409 last_channel` if no channel would be left.
+
+### GET /api/channels.conf
+
+The channel list as a file in VDR's format, in UTF-8. (0.21.0)
+
+### POST /api/channels.conf
+
+Imports a file in VDR's format, which is the request body. UTF-8 and ISO-8859-1 are accepted. (0.21.0)
+
+| Parameter | Description |
+|---|---|
+| `test` | `1`: only check the file and count, change nothing |
+| `add` | `1`: only add channels that are missing at the end, together with their separators. Otherwise the file replaces the list. |
+
+```sh
+curl -X POST --data-binary @channels.conf 'http://vdr:3080/api/channels.conf?test=1'
+```
+
+```json
+{"channels":812,"added":14,"removed":3,"kept":1,"duplicates":0}
+```
+
+| Field | Description |
+|---|---|
+| `channels` | Channels in the file |
+| `added` | Channels that weren't in the list |
+| `removed` | Channels that aren't in the file and are deleted |
+| `kept` | Channels that aren't in the file but are used by timers. They are put at the end of the list. |
+| `duplicates` | Channels that occur more than once in the file, only the first one counts |
+
+Before the list is changed, it is saved as `channels.conf.vdrpilot` next to VDR's `channels.conf`. The next import overwrites this file.
 
 ## Programme guide
 
@@ -590,11 +708,17 @@ Errors have a status other than 200 and this body:
 | 403 | `unknown_host` | The host name isn't known, see `--host` in the README |
 | 404 | `not_found` | There is nothing at this address, or not with this method. Also returned by older versions of the plugin for newer addresses. |
 | 405 | `method` | Method not supported |
+| 413 | `bad_body` | The request body is too large, incomplete or has no length |
 
 ### By address
 
 | Status | `error` | Meaning |
 |---|---|---|
+| 400 | `bad_channel` | A field of the channel is missing or invalid, see `message` |
+| 400 | `bad_group` | The name or number of the separator is missing or invalid |
+| 400 | `bad_position` | `before` is one of the moved entries |
+| 400 | `bad_line` | The file has a line that isn't a channel, `message` has its number |
+| 400 | `no_channels` | There are no channels in the file |
 | 400 | `bad_text` | There is nothing to search for |
 | 400 | `bad_time` | The time is missing or invalid |
 | 400 | `bad_timer` | A parameter is missing or invalid, or VDR rejects the timer |
@@ -606,12 +730,16 @@ Errors have a status other than 200 and this body:
 | 404 | `no_channel` | VDR isn't tuned to a channel |
 | 404 | `no_picture` | No picture could be read from the recording |
 | 404 | `session_ended` | The stream no longer exists, start it again |
-| 409 | `changed` | `start` doesn't match, load the list again |
+| 409 | `changed` | `start` doesn't match or an entry of the channel list doesn't exist any more, load the list again |
+| 409 | `duplicate_channel` | There already is a channel with these data |
+| 409 | `channel_used` | A timer uses the channel, `message` is its name |
+| 409 | `last_channel` | VDR needs at least one channel |
 | 409 | `timer_recording` | The timer is recording, only its end can be changed |
 | 409 | `timer_automatic` | VDR created this timer from a pattern and adjusts its times itself |
 | 409 | `in_use_timer` | The recording is still running |
 | 409 | `in_use_replay` | The recording is being replayed on the TV set |
 | 409 | `in_use` | The recording is being edited, copied or moved |
+| 500 | `no_backup` | The backup before the import can't be written, nothing has been changed |
 | 500 | `cant_delete` | VDR can't delete the recording |
 | 500 | `unreadable` | The recording's index can't be read |
 | 501 | `no_encoder` | No usable encoder, see `/status` |

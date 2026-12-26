@@ -1,8 +1,9 @@
 This is a "plugin" for the Video Disk Recorder (VDR).
 
 Description:   Live TV (adaptive HLS stream), remote control, programme guide
-               with search, timers and recordings (also as a stream) for the
-               iOS app "VDR Pilot" and for browsers (web app included)
+               with search, timers, recordings (also as a stream) and an editor
+               for the channel list, for the iOS app "VDR Pilot" and for
+               browsers (web app included)
 License:       GNU General Public License, version 2 or later (see COPYING);
                includes hls.js 1.7.5, Apache License 2.0 (see web/vendor)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
@@ -71,8 +72,8 @@ into the directory plugins/vdrpilot in VDR's configuration directory, which is
 only this file counts, and it applies to everything. It is only read when VDR
 starts; its full path is written to the syslog at that time.
 Don't open the port to the Internet, use a VPN or a reverse proxy with a login
-when away from home (see below): whoever has access can switch channels and
-delete recordings.
+when away from home (see below): whoever has access can switch channels, edit
+the channel list and delete recordings.
 
 Web pages must not control VDR, so requests sent by a page's scripts are rejected
 (except those of the web app, see below), and so are unknown host names (403
@@ -340,6 +341,14 @@ done.
 
   GET    /api/info                      Versions, name, current channel
   GET    /api/channels                  Channel list
+  GET    /api/channellist               Channel list with separators, to edit it
+  GET    /api/channellist/<id>          All data of a channel
+  POST   /api/channellist?name=&...     New channel or separator (group=1)
+  POST   /api/channellist/<id>?name=&...  Change a channel or separator
+  POST   /api/channellist/move?before=  Move entries, their ids are the content
+  POST   /api/channellist/delete        Delete entries, their ids are the content
+  GET    /api/channels.conf             Export the channels in VDR's format
+  POST   /api/channels.conf             Import such a file. Optional: ?test=1, ?add=1
   GET    /api/epg/now                   Present programme of all channels
   GET    /api/epg/at/<time>             Programme of all channels at this time
   GET    /api/epg/<channel>             Present and upcoming programmes with their
@@ -370,10 +379,16 @@ of each recording, in the background, and kept in plugins/vdrpilot/formats in VD
 cache directory. "scanning" is set in the list as long as some formats are missing.
 "disk" tells the total and the free disk space for recordings.
 
+Channels used by a timer can't be deleted. Before an import, the present channels are
+saved as channels.conf.vdrpilot next to VDR's channels.conf. If VDR changes channels by
+itself (setup "DVB/Update channels"), it still does so after they have been edited.
+
 VDR assigns new ids when it is restarted. DELETE and play therefore accept an
 optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
-More errors: 400 bad_timer, bad_time, bad_text, 404 unknown_key, unknown_timer,
+More errors: 400 bad_timer, bad_time, bad_text, bad_channel, bad_group, bad_position,
+bad_line, no_channels, 409 duplicate_channel, channel_used, last_channel, 500 no_backup,
+413 bad_body, 404 unknown_key, unknown_timer,
 unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,
 in_use_replay, in_use, 500 cant_delete, 503 cant_switch, keys_disabled, too_many_keys.
 

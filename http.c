@@ -41,6 +41,8 @@
 #define MAX_HEADER    8192
 #define IDLE_SECONDS    20 // how long to wait for the next request...
 #define HEADER_SECONDS  10 // ...and for the rest of it...
+#define MAX_BODY  (4 * 1024 * 1024) // a list of channels
+#define BODY_SECONDS    30
 #define MAX_FILE  (16 * 1024 * 1024)
 #define DENIED_SECONDS   3 // ...or for all of it if access is denied
 
@@ -350,10 +352,30 @@ void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
             if (p.compare(0, 7, "client=") == 0 && p.size() > 7)
                request.client = UrlDecode(p.substr(7));
             }
-        // Request bodies are never needed, so don't try to find the next request after one:
-        size_t length = header.find("\r\ncontent-length:");
-        if ((length != std::string::npos && strtoll(header.c_str() + length + 17, NULL, 10) != 0) || header.find("\r\ntransfer-encoding:") != std::string::npos)
-           request.keepAlive = false;
+        // Without the body the beginning of the next request is unknown:
+        const long long length = strtoll(HeaderValue(header, "content-length").c_str(), NULL, 10);
+        if (length != 0 || header.find("\r\ntransfer-encoding:") != std::string::npos) {
+           request.badBody = true;
+           if (Allowed && request.method == "POST" && length > 0 && length <= MAX_BODY && header.find("\r\ntransfer-encoding:") == std::string::npos) {
+              if (HeaderValue(header, "expect") == "100-continue" && !SendAll(Socket, "HTTP/1.1 100 Continue\r\n\r\n", 25))
+                 break;
+              auto end = Clock::now() + std::chrono::seconds(BODY_SECONDS);
+              while (input.size() < size_t(length)) {
+                    char buffer[16384];
+                    ssize_t n = Receive(Socket, buffer, sizeof(buffer), end);
+                    if (n <= 0)
+                       break;
+                    input.append(buffer, n);
+                    }
+              if (input.size() >= size_t(length)) {
+                 request.body = input.substr(0, length);
+                 input.erase(0, length);
+                 request.badBody = false;
+                 }
+              }
+           if (request.badBody)
+              request.keepAlive = false;
+           }
 
         Response response;
         if (Allowed)
@@ -366,7 +388,7 @@ void HttpServer::Serve(int Socket, uint32_t Ip, bool Allowed)
         const void *data = response.data ? (const void *)response.data->data() : response.body.data();
         size_t size = response.data ? response.data->size() : response.body.size();
         static const struct { int status; const char *text; } Texts[] = {
-          { 200, "OK" }, { 304, "Not Modified" }, { 400, "Bad Request" }, { 403, "Forbidden" }, { 404, "Not Found" }, { 405, "Method Not Allowed" }, { 409, "Conflict" }, { 501, "Not Implemented" }, { 503, "Service Unavailable" }, { 504, "Gateway Timeout" },
+          { 200, "OK" }, { 304, "Not Modified" }, { 400, "Bad Request" }, { 403, "Forbidden" }, { 404, "Not Found" }, { 405, "Method Not Allowed" }, { 409, "Conflict" }, { 413, "Content Too Large" }, { 500, "Internal Server Error" }, { 501, "Not Implemented" }, { 503, "Service Unavailable" }, { 504, "Gateway Timeout" },
           };
         const char *text = "Error";
         for (auto &t : Texts) {
@@ -456,6 +478,9 @@ HttpServer::Response HttpServer::HandleApi(const Request &Request, const std::ve
       request.path.push_back(UrlDecode(Path[i]));
   for (auto &a : Arguments(Request.query))
       request.args[a.first] = a.second;
+  if (Request.badBody)
+     return Error(413, "bad_body", "the content is too large, incomplete or has no length");
+  request.body = Request.body;
   request.address = Request.address;
   ApiReply reply = api->Handle(request);
   if (!reply.error.empty())
@@ -463,6 +488,10 @@ HttpServer::Response HttpServer::HandleApi(const Request &Request, const std::ve
   Response r;
   r.status = reply.status;
   r.body = reply.body;
+  if (!reply.type.empty())
+     r.type = reply.type;
+  if (!reply.fileName.empty())
+     r.header = "X-Content-Type-Options: nosniff\r\nContent-Disposition: attachment; filename=\"" + reply.fileName + "\"\r\n";
   return r;
 }
 

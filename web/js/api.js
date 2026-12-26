@@ -41,6 +41,20 @@ function describe({ error, message }) {
     case 'keys_disabled': case 'too_many_keys': return t('Der VDR nimmt gerade keine Tasten an.');
     case 'changed': case 'unknown_timer': case 'unknown_recording': case 'unknown_event':
       return t('Die Liste ist nicht mehr aktuell. Bitte aktualisieren und noch einmal versuchen.');
+    case 'bad_channel': case 'bad_group': {
+      const field = message.split(':')[0];
+      const label = { name: t('Name'), number: t('Nummer'), source: t('Quelle'), frequency: t('Frequenz'), parameters: t('Parameter'), symbolRate: t('Symbolrate'),
+        video: t('Video-PID'), audio: t('Audio-PIDs'), teletext: t('Teletext-PID'), ca: t('Verschlüsselung (CA)'), sid: t('Sender-ID (SID)'),
+        nid: t('Netzwerk-ID (NID)'), tid: t('Transportstrom-ID (TID)'), rid: t('Radio-ID (RID)') }[field];
+      return label ? t('Bitte prüfe diese Angabe: %@', label) : t('Der VDR nimmt diese Angaben nicht an.');
+    }
+    case 'duplicate_channel': return t('Einen Kanal mit diesen Empfangsdaten gibt es schon. Quelle, NID, TID oder SID müssen sich unterscheiden.');
+    case 'channel_used': return t('Ein Timer verwendet den Kanal „%@“. Lösche zuerst den Timer.', message);
+    case 'last_channel': return t('Mindestens ein Kanal muss übrig bleiben.');
+    case 'bad_line': return t('Zeile %@ der Datei ist kein gültiger Kanal. Es wurde nichts geändert.', message.match(/\d+/)?.[0] ?? '?');
+    case 'no_channels': return t('Diese Datei enthält keine Kanäle.');
+    case 'bad_body': return t('Diese Datei ist zu groß.');
+    case 'no_backup': return t('Der VDR konnte die bisherige Liste nicht sichern. Es wurde nichts geändert.');
     case 'bad_timer': return t('Der VDR nimmt diese Angaben nicht an. Prüfe Titel, Beginn und Ende.');
     case 'timer_recording': return t('Die Aufnahme läuft bereits, daher lässt sich nur noch das Ende ändern.');
     case 'timer_automatic': return t('Der VDR passt die Zeiten dieses Timers selbst an das Programm an.');
@@ -160,7 +174,16 @@ function timer(r) {
   };
 }
 
+const channelEntry = (c) => ({
+  id: c.id, isGroup: c.group ?? false, name: c.name ?? '', number: c.number, provider: c.provider ?? '', source: c.source,
+  isRadio: c.radio ?? false, isEncrypted: c.encrypted ?? false, hasTimer: c.timer ?? false,
+});
+
 const id = encodeURIComponent;
+const forChannels = (request) => since('0.21', t('Zum Bearbeiten der Kanäle braucht der VDR das Plugin vdrpilot ab Version 0.21.'), request);
+const withoutSelectorsIn = (values) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, withoutSelectors(String(value))]));
+
+const idsOf = (list) => list.map((entry) => entry.id).join(',');
 
 /** Bytes of the descriptions shown in "Jetzt" (plugin 0.10). */
 const EXCERPT = 300;
@@ -177,6 +200,19 @@ export const vdr = {
     return { vdr: info.vdr, name: info.name, plugin: info.plugin, channel: info.channel && channel(info.channel) };
   },
   channels: async () => (await get('/api/channels')).channels.map(channel),
+  /** All channels and separators as VDR's menu shows them, to change them (plugin 0.21). */
+  channelList: () => forChannels(async () => {
+    const reply = await get('/api/channellist');
+    return { entries: reply.entries.map(channelEntry), sources: reply.sources };
+  }),
+  channelData: (entry) => forChannels(() => get(`/api/channellist/${id(entry.id)}`)),
+  /** Changes an entry or, without one, adds it before another one or at the end. */
+  saveChannelEntry: (entry, values, before) => forChannels(() => load(`/api/channellist${entry ? `/${id(entry.id)}` : ''}`, {
+    method: 'POST', query: { ...withoutSelectorsIn(values), ...(before && { before: before.id }) },
+  })),
+  moveChannelEntries: (entries, before) => load('/api/channellist/move', { method: 'POST', query: { before: before?.id ?? '' }, body: idsOf(entries) }),
+  deleteChannelEntries: (entries) => load('/api/channellist/delete', { method: 'POST', body: idsOf(entries) }),
+  importChannels: (file, { isTest, isAdding }) => get('/api/channels.conf', { method: 'POST', body: file, query: { test: isTest ? 1 : 0, add: isAdding ? 1 : 0 } }),
   presentEvents: async () => eventsByChannel(await get('/api/epg/now', { query: { text: EXCERPT } })),
   eventsAt: (when) => since('0.4', t('Für die Auswahl einer Uhrzeit braucht der VDR das Plugin vdrpilot ab Version 0.4.'),
     async () => eventsByChannel(await get(`/api/epg/at/${seconds(when)}`, { query: { text: EXCERPT } }))),

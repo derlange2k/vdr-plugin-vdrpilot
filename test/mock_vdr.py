@@ -17,6 +17,7 @@ import mimetypes
 import re
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -35,6 +36,31 @@ WEB = Path(__file__).resolve().parent.parent / "web"
 TYPES = {".js": "text/javascript", ".webmanifest": "application/manifest+json"}
 
 
+FIELDS = ("frequency", "parameters", "source", "symbolRate", "video", "audio", "teletext", "ca", "sid", "nid", "tid", "rid")
+
+
+def entry(text):
+    """A line of channels.conf."""
+    if text.startswith(":"):
+        number, name = re.fullmatch(r":(?:@(\d+))?\s*(.*)", text).groups()
+        return {"group": True, "name": name.replace("|", ":"), **({"number": int(number)} if number else {})}
+    names, *fields = text.split(":")
+    if len(fields) != len(FIELDS):
+        raise ValueError
+    names, _, provider = names.replace("|", ":").partition(";")
+    name, _, short = names.rpartition(",") if "," in names else (names, "", "")
+    item = {"name": name, "shortName": short, "provider": provider, **dict(zip(FIELDS, fields))}
+    return {"id": "-".join(item[f] for f in ("source", "nid", "tid", "sid")), **item}
+
+
+def line(item):
+    if item.get("group"):
+        return (f":@{item['number']} " if item.get("number") else ":") + item["name"].replace(":", "|")
+    short = f",{item['shortName']}" if item["shortName"] or "," in item["name"] else ""
+    provider = f";{item['provider']}" if item["provider"] else ""
+    return ":".join([(item["name"] + short + provider).replace(":", "|"), *(item[f] for f in FIELDS)])
+
+
 class Vdr:
     """The state of the pretended VDR."""
 
@@ -44,10 +70,12 @@ class Vdr:
         self.clip = clip.read_bytes() if clip else None
         self.picture = picture.read_bytes() if picture else JPEG
         self.lock = threading.Lock()
-        self.channels = [{"number": n + 1, "id": f"S19.2E-1-1019-{10301 + n}", "name": name, "provider": "ARD",
-                          "source": "S19.2E", **({"radio": True} if name == "Bayern 1" else {}),
-                          **({"group": "Hauptsender" if n < 5 else "Dritte & mehr"} if n and not old else {})}
-                         for n, name in enumerate(NAMES)]
+        self.entries = []
+        for n, name in enumerate(NAMES):
+            if n in (1, 5) and not old:
+                self.entries.append({"group": True, "name": "Hauptsender" if n == 1 else "Dritte & mehr"})
+            self.entries.append(entry(f"{name};ARD:11494:HC23M5O35S1:S19.2E:22000:{0 if name == 'Bayern 1' else 5101}:5102=deu@3:5104:0:{10301 + n}:1:1019:0"))
+        self.renumber()
         self.current = self.channels[0]
         self.base = now - now % 1800
         self.timers = {} if old else {t["id"]: t for t in [
@@ -73,10 +101,36 @@ class Vdr:
         self.sessions = {}
         self.log = []
 
+    def renumber(self):
+        """Makes the list of channels from the entries, which may be groups as well."""
+        self.channels, number, group = [], 1, None
+        for item in self.entries:
+            if item.get("group"):
+                number = max(number, item.get("number", 0))
+                group = item["name"] or group
+            else:
+                item["number"] = number
+                number += 1
+                self.channels.append({k: item[k] for k in ("number", "id", "name", "provider", "source")}
+                                     | ({"radio": True} if item["video"].startswith("0") else {}) | ({"group": group} if group else {}))
+        if hasattr(self, "current"):
+            self.current = next((c for c in self.channels if c["id"] == self.current["id"]), self.channels[0])
+
+    def entry_ids(self):
+        """The IDs of all entries. Like in the plugin, those of groups depend on their text and position."""
+        groups, ids = 0, []
+        for item in self.entries:
+            groups += bool(item.get("group"))
+            ids.append(f"group-{groups}-{zlib.crc32(line(item).encode()):08x}" if item.get("group") else item["id"])
+        return ids
+
+    def used(self, item):
+        return any(t["channel"] == item.get("id") for t in self.timers.values())
+
     def events(self, channel, descriptions=True):
         if channel["name"] == "Kein EPG TV":
             return []
-        n = channel["number"] - 1
+        n = (int(channel["id"].split("-")[3]) - 10301) % 100
         result, start = [], self.base - 600 * (n % 3)
         for i in range(60):
             duration = 1800 + 900 * ((i + n) % 4)
@@ -131,8 +185,9 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path = [unquote(p) for p in url.path.split("/") if p]
         # Like the plugin, which doesn't take a "+" for a space
-        args = {k: unquote(v) for k, _, v in (a.partition("=") for a in url.query.split("&")) if v}
+        args = {k: unquote(v) for k, e, v in (a.partition("=") for a in url.query.split("&")) if e}
         vdr = self.vdr
+        self.body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         with vdr.lock:
             vdr.log.append(f"{self.command} {self.path}")
         if self.headers.get("Origin") not in (None, f"http://{self.headers.get('Host')}"):
@@ -181,9 +236,11 @@ class Handler(BaseHTTPRequestHandler):
         channel = next((c for c in vdr.channels if path[1:2] == [c["id"]]), None)
         number = int(path[1]) if len(path) > 1 and path[1].isdigit() else 0
         if get and path == ["info"]:
-            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.20.1", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.21.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
         if get and path == ["channels"]:
             return self.send({"channels": vdr.channels})
+        if path[:1] in (["channellist"], ["channels.conf"]) and not vdr.old:
+            return self.channel_list(path, args)
         if get and path == ["epg", "now"]:
             return self.send(shortened(vdr.at(time.time()), args.get("text")))
         if get and path[:2] == ["epg", "at"]:
@@ -261,6 +318,98 @@ class Handler(BaseHTTPRequestHandler):
             vdr.current = channel
             return self.send(channel)
         self.error(404, "not_found")
+
+    # MARK: List of channels
+
+    def channel_list(self, path, args):
+        vdr, get, post, delete = self.vdr, self.command == "GET", self.command == "POST", path[1:] == ["delete"]
+        ids = vdr.entry_ids()
+        if path == ["channels.conf"]:
+            if get:
+                return self.send("".join(line(item) + "\n" for item in vdr.entries), kind="text/plain; charset=utf-8",
+                                 **{"Content-Disposition": 'attachment; filename="channels.conf"'})
+            return self.import_channels(args)
+        if get and len(path) == 1:
+            keys = ("id", "group", "number", "name", "provider", "source")
+            return self.send({"entries": [{**{k: item[k] for k in keys if item.get(k)}, "id": i,
+                                           **({"timer": True} if vdr.used(item) else {}),
+                                           **({"radio": True} if item.get("video", "1")[0] == "0" else {})}
+                                          for i, item in zip(ids, vdr.entries)],
+                              "sources": [{"id": "S19.2E", "name": "Astra 1KR/1L/1M/1N"}, {"id": "S13E", "name": "Hotbird"}, {"id": "C", "name": "Cable"}]})
+        if get:
+            item = next((item for item in vdr.entries if item.get("id") == path[1]), None)
+            return self.send({k: v for k, v in item.items() if v and k != "number"}) if item else self.error(404, "unknown_channel")
+        wanted = self.body.decode().split(",") if path[1:] in (["move"], ["delete"]) else []
+        if wanted and not set(wanted) <= set(ids) or args.get("before") and args["before"] not in ids:
+            return self.error(409, "changed")
+        chosen = [item for i, item in zip(ids, vdr.entries) if i in wanted]
+        target = vdr.entries[ids.index(args["before"])] if args.get("before") else None
+        if delete:
+            if used := next((item for item in chosen if vdr.used(item)), None):
+                return self.error(409, "channel_used", used["name"])
+            vdr.entries = [item for item in vdr.entries if item not in chosen]
+            vdr.renumber()
+            return self.send({})
+        if path[1:] == ["move"]:
+            vdr.entries = [item for item in vdr.entries if item not in chosen]
+            position = vdr.entries.index(target) if target else len(vdr.entries)
+            vdr.entries[position:position] = chosen
+            vdr.renumber()
+            return self.send({})
+        if path[1:] and path[1] not in ids:
+            return self.error(409, "changed")
+        old = vdr.entries[ids.index(path[1])] if path[1:] else {}
+        if old.get("group") or args.get("group") == "1":
+            new = {"group": True, "name": args.get("name", old.get("name", "")), "number": int(args.get("number", old.get("number", 0)) or 0)}
+            if not new["name"] and not new["number"]:
+                return self.error(400, "bad_group", "name: missing")
+        else:
+            new = {k: args.get(k, old.get(k, "")) for k in ("name", "shortName", "provider")} | {f: args.get(f, old.get(f)) or "0" for f in FIELDS}
+            if not new["name"]:
+                return self.error(400, "bad_channel", "name: missing")
+            for field in ("frequency", "symbolRate", "sid", "nid", "tid", "rid"):
+                if not new[field].isdigit():
+                    return self.error(400, "bad_channel", f"{field}: invalid value")
+            for field in ("frequency", "sid"):
+                if new[field] == "0":
+                    return self.error(400, "bad_channel", f"{field}: missing")
+            new = entry(line(new))
+            if any(item is not old and item.get("id") == new["id"] for item in vdr.entries):
+                return self.error(409, "duplicate_channel")
+        if old:
+            vdr.entries[ids.index(path[1])] = new
+        else:
+            vdr.entries.insert(vdr.entries.index(target) if target else len(vdr.entries), new)
+        vdr.renumber()
+        return self.send({"id": next(i for i, item in zip(vdr.entry_ids(), vdr.entries) if item is new)})
+
+    def import_channels(self, args):
+        vdr, new, known, duplicates = self.vdr, [], set(), 0
+        for number, text in enumerate(self.body.decode("utf-8", "replace").splitlines(), 1):
+            if not text.strip():
+                continue
+            try:
+                item = entry(text.strip())
+            except ValueError:
+                return self.error(400, "bad_line", f"line {number}: not a channel")
+            if item.get("id") in known:
+                duplicates += 1
+                continue
+            if not item.get("group"):
+                known.add(item["id"])
+            new.append(item)
+        if not known:
+            return self.error(400, "no_channels")
+        old = {item["id"]: item for item in vdr.entries if not item.get("group")}
+        missing = [item for i, item in old.items() if i not in known]
+        add = args.get("add") == "1"
+        kept = [] if add else [item for item in missing if vdr.used(item)]
+        reply = {"channels": len(known), "added": len(known - set(old)), "removed": 0 if add else len(missing) - len(kept),
+                 "kept": len(kept), "duplicates": duplicates}
+        if args.get("test") != "1":
+            vdr.entries = vdr.entries + [item for item in new if item.get("id") and item["id"] not in old] if add else new + kept
+            vdr.renumber()
+        self.send(reply)
 
     # MARK: Streams
 

@@ -148,3 +148,11 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-27: Version 0.20.1
 
 - The web app shows its logo above the navigation in wide windows.
+
+2026-12-27: Version 0.21.0
+
+- The list of channels can be edited: change, add, move and delete channels and group
+  separators, also many at once (/api/channellist).
+- /api/channels.conf exports the channels in VDR's format and imports such a file. The
+  previous list is kept as channels.conf.vdrpilot.
+- The web app has a new section "Channels" for this.
