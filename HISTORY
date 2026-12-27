@@ -168,3 +168,7 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Teletext uses the priority from the setup now, like live TV. It always had a very low
   one before. A new stream doesn't have to wait for teletext that is no longer read.
+
+2026-12-27: Version 0.23.0
+
+- The web app has a new section "Teletext", where the channel can be chosen.

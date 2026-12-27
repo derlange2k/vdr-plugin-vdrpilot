@@ -96,7 +96,7 @@ function chooseGroup(event) {
 }
 
 /** Successive channels of the same group, in the order of VDR. */
-function split(channels) {
+export function split(channels) {
   const groups = [];
   for (const channel of channels) {
     if (groups.length && groups.at(-1).name === channel.group) groups.at(-1).channels.push(channel);

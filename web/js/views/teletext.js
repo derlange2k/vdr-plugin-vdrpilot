@@ -62,6 +62,15 @@ function draw(canvas, page, { cell, isRevealed, isFlashOff }) {
 
 /** Opens the teletext above everything else, also above the player. */
 export function openTeletext(channel) {
+  const view = teletextView(channel, () => dialog.close());
+  const dialog = sheet(view.element);
+  dialog.className = 'teletext-dialog';
+  dialog.addEventListener('close', view.destroy);
+  view.element.focus();
+}
+
+/** The teletext as part of a screen or dialog, which has to call destroy() in the end. */
+export function teletextView(channel, onclose) {
   let number = lastPages.get(channel.id) ?? 100;
   let subpage; // undefined follows the station, which sends one after the other
   let page, failure, isMissing = false, received = 0;
@@ -94,9 +103,9 @@ export function openTeletext(channel) {
   });
   const keys = h('div', { class: 'teletext-keys' });
   const top = h('div', { class: 'teletext-top' });
-  const dialog = sheet(top, stage, links, h('form', { onsubmit: (event) => { event.preventDefault(); enter(); } }, keys));
-  dialog.className = 'teletext';
-  dialog.setAttribute('aria-label', t('Teletext'));
+  const element = h('section', { class: 'teletext', tabindex: -1, 'aria-label': t('Teletext') }, top, stage, links,
+    h('form', { onsubmit: (event) => { event.preventDefault(); enter(); } }, keys));
+  let isClosed = false;
 
   function enter() {
     const wanted = Number(typed);
@@ -104,7 +113,7 @@ export function openTeletext(channel) {
     if (wanted >= 100 && wanted < 900) go(wanted);
     field.value = number;
     field.blur();
-    dialog.focus();
+    element.focus({ preventScroll: true });
   }
 
   function go(wanted, { isBack = false, sub } = {}) {
@@ -144,7 +153,7 @@ export function openTeletext(channel) {
       delay = 0;
     }
     update();
-    if (delay && dialog.open) timer = setTimeout(load, delay);
+    if (delay && !isClosed) timer = setTimeout(load, delay);
   }
 
   const shows = () => page?.rows && page.page === number;
@@ -169,7 +178,7 @@ export function openTeletext(channel) {
       history.length > 0 && iconButton(t('Vorherige Seite im Verlauf'), 'undo', () => go(history.pop(), { isBack: true }), '', { 'data-key': 'undo' }),
       isShown && page.rows.some((row) => /[2367]/.test(row.style ?? '')) && iconButton(isRevealed ? t('Verdeckten Text ausblenden') : t('Verdeckten Text zeigen'), 'info',
         () => { isRevealed = !isRevealed; update(); }, isRevealed ? 'active' : '', { 'data-key': 'reveal' }),
-      iconButton(t('Schließen'), 'close', () => dialog.close(), '', { 'data-key': 'close' }));
+      iconButton(t('Schließen'), 'close', onclose, '', { 'data-key': 'close' }));
 
     screen.hidden = !isShown;
     let notice;
@@ -212,7 +221,7 @@ export function openTeletext(channel) {
         h('button', { type: 'button', 'aria-label': t('Nächste Unterseite'), 'data-key': 'sub+', onclick: () => step(1) }, '›')));
   }
 
-  dialog.addEventListener('keydown', (event) => {
+  element.addEventListener('keydown', (event) => {
     event.stopPropagation(); // the player below has its own keys
     if (event.target === field || event.ctrlKey || event.metaKey || event.altKey) return;
     if (/^\d$/.test(event.key)) {
@@ -237,14 +246,16 @@ export function openTeletext(channel) {
     isFlashOff = !isFlashOff && !isStill.matches;
     if (shows() && page.rows.some((row) => /[1357]/.test(row.style ?? ''))) redraw();
   }, 700);
-  dialog.addEventListener('close', () => {
+  const destroy = () => {
+    isClosed = true;
     request?.abort();
     clearTimeout(timer);
     clearInterval(flashing);
     sizes.disconnect();
     document.removeEventListener('visibilitychange', visibilityChanged);
-  });
+  };
 
   update();
   load();
+  return { element, destroy };
 }

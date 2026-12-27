@@ -111,6 +111,9 @@ directory, which is /usr/share/vdr/plugins/vdrpilot/web on Debian/Ubuntu. The sy
 tells at VDR's start whether they were found. Use --web=DIR to deliver your own version
 in another directory, or --web=off for none.
 
+Teletext has a section of its own and is also available in the player and in a channel's
+programme. Digits enter a page number there, left and right turn the pages.
+
 In the player, the space bar pauses, the up and down keys change the channel, left and
 right skip 10 s back and 30 s ahead in a recording, and Esc closes it. AirPlay is only
 available in Safari. With HTTPS, the app can be installed to the home screen in all

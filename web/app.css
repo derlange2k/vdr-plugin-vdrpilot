@@ -447,10 +447,10 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 
 /* --- Teletext --- */
 
-.teletext { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; border: 0; border-radius: 0; background: #000; color: #fff; -webkit-backdrop-filter: none; backdrop-filter: none;
-  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+.teletext-dialog { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: #000; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.teletext-dialog .teletext { height: 100%; padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+.teletext { display: flex; flex-direction: column; gap: 10px; background: #000; color: #fff; outline: 0;
   --text: #fff; --secondary: rgb(255 255 255 / .7); --tertiary: rgb(255 255 255 / .5); --glass: rgb(70 70 78 / .7); --glass-edge: rgb(255 255 255 / .16); --fill: rgb(255 255 255 / .2); }
-.teletext[open] { display: flex; flex-direction: column; gap: 10px; }
 .teletext-top { display: flex; align-items: center; gap: 10px; }
 .teletext-title { flex: 1; min-width: 0; } .teletext-title > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .teletext-title span { font-size: 14px; color: var(--secondary); }
@@ -469,6 +469,38 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .teletext-subpages { display: flex; height: 44px; border-radius: 99px; background: var(--glass); font-variant-numeric: tabular-nums; }
 .teletext-subpages button { min-width: 34px; padding: 0 4px; } .teletext-subpages [aria-pressed=true] { color: var(--accent); font-weight: 700; }
 .read-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+
+.teletext-list .rows a { display: flex; align-items: baseline; gap: 10px; min-height: 46px; padding: 11px 16px; }
+.teletext-list .rows a + a { border-top: 1px solid var(--fill); }
+.teletext-list .number { min-width: 1.8em; font-size: 14px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.teletext-list strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.teletext-list [aria-current] { background: var(--accent); color: #fff; } .teletext-list [aria-current] .number { color: inherit; }
+.teletext-list a:focus-visible { outline-offset: -3px; border-radius: 14px; }
+@media (max-width: 899px) {
+  .teletext-screen:not(.chosen) .teletext-pane, .teletext-screen.chosen .teletext-channels { display: none; }
+  .teletext-pane .teletext { position: fixed; z-index: 5; inset: 0 0 calc(56px + env(safe-area-inset-bottom)); padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 10px max(10px, env(safe-area-inset-left)); }
+}
+@media (min-width: 900px) {
+  .teletext-screen { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; height: 100dvh; padding-bottom: 12px; }
+  .teletext-channels { display: flex; flex-direction: column; min-height: 0; }
+  .teletext-list { flex: 1; min-height: 0; overflow-y: auto; }
+  .teletext-list > .section:first-child { margin-top: 0; }
+  .teletext-pane { display: grid; min-height: 0; padding-top: 12px; }
+  .teletext-pane .teletext { min-width: 0; min-height: 0; padding: 16px; border-radius: 24px; }
+  .teletext-pane > .placeholder { align-self: center; }
+}
+
+/* Phones in landscape have no height to spare, so the keys are beside the page. */
+@media (max-height: 500px) and (min-width: 560px) {
+  .teletext { display: grid; row-gap: 6px; grid-template: "top page keys" auto "top page links" 1fr / 124px minmax(0, 1fr) 124px; }
+  .teletext-top { grid-area: top; flex-direction: column; align-items: flex-start; } .teletext-title { flex: none; max-width: 100%; }
+  .teletext-stage { grid-area: page; }
+  .teletext-links { grid-area: links; align-self: end; flex-direction: column; } .teletext-links { gap: 5px; } .teletext-links > * { flex: none; min-height: 0; height: 26px; padding-block: 0; }
+  .teletext form { grid-area: keys; }
+  .teletext-keys { grid-template-columns: auto auto; justify-content: center; }
+  .teletext-keys input { grid-row: 1; grid-column: 1 / 3; width: 100%; }
+  .teletext-keys > div { display: contents; } .teletext-subpages { grid-column: 1 / 3; justify-content: center; }
+}
 
 /* --- Player --- */
 

@@ -9,6 +9,7 @@ import { channelsScreen } from './views/channels.js';
 import { recordingScreen, recordingsScreen } from './views/recordings.js';
 import { remoteScreen } from './views/remote.js';
 import { settingsScreen } from './views/settings.js';
+import { teletextScreen } from './views/teletext-channels.js';
 import { timersScreen } from './views/timers.js';
 
 const routes = [
@@ -20,6 +21,7 @@ const routes = [
   [/^timers$/, timersScreen],
   [/^recordings$/, recordingsScreen],
   [/^recordings\/(\d+)$/, recordingScreen],
+  [/^teletext(?:\/([^/]+))?$/, teletextScreen],
   [/^remote$/, remoteScreen],
   [/^settings(?:\/(server|appearance|remote|timers))?$/, settingsScreen],
 ];
@@ -78,6 +80,7 @@ async function main() {
       h('div', { class: 'brand', 'aria-hidden': 'true' }, h('img', { src: 'icons/icon.svg', alt: '', width: 40, height: 40 }), 'VDR Pilot'),
       tab('now', t('Jetzt'), 'tv'), tab('channels', t('Kanäle'), 'list'),
       tab('timers', t('Timer'), 'timer'), tab('recordings', t('Aufnahmen'), 'film'),
+      tab('teletext', t('Teletext'), 'teletext'),
       tab('remote', t('Remote'), 'remote'), tab('settings', t('Einstellungen'), 'gear')),
     h('main'));
 
