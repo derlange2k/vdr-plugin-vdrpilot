@@ -9,7 +9,6 @@
 #include "teletext.h"
 #include <string.h>
 
-#define TELETEXT_PRIORITY -50 // give way to recordings, live TV and our own streams
 #define MAX_CHANNELS       4  // received at the same time
 #define MAX_SUBPAGES    5000  // per channel
 #define IDLE_SECONDS      30  // the tuner is released if nobody has asked for a page for this long
@@ -591,6 +590,28 @@ bool TeletextService::Release(const std::string &Key)
   return Any;
 }
 
+void TeletextService::MakeWay(const std::string &Channel, const std::string &Client)
+{
+  std::string Key, Name;
+  if (!factory.Resolve(Channel, Key, Name))
+     return;
+  std::unique_lock<std::mutex> lock(mutex);
+  std::vector<std::shared_ptr<TeletextService::Channel>> Stopped;
+  for (auto &i : channels) {
+      TeletextService::Channel &c = *i.second;
+      const bool Own = c.clients.size() == 1 && c.clients.count(Client);
+      if (i.first != Key && c.running && (Own || Older(c.lastRequest, ACTIVE_SECONDS))) {
+         c.stop = true;
+         Stopped.push_back(i.second);
+         }
+      }
+  const auto Begin = Clock::now();
+  for (auto &c : Stopped) {
+      while (!stopping && c->running && c->stop && !Older(Begin, 3))
+            changed.wait_for(lock, std::chrono::milliseconds(200));
+      }
+}
+
 void TeletextService::Forget(void)
 {
   int Running = 0;
@@ -623,7 +644,7 @@ void TeletextService::Work(std::string Key, std::shared_ptr<Channel> Channel)
   const auto Begin = Clock::now();
   bool Started = false;
   for (;;) {
-      Source = factory.CreateTeletext(Key, TELETEXT_PRIORITY);
+      Source = factory.CreateTeletext(Key, priority);
       if (!Source)
          break;
       if ((Started = Source->Start(Buffer, Error)))

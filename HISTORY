@@ -163,3 +163,8 @@ VDR Plugin 'vdrpilot' Revision History
   with subpages, colors, block graphics and the links to other pages. Channels tell with
   "teletext" whether they have it.
 - The web app shows teletext, in the live player and in a channel's programme.
+
+2026-12-27: Version 0.22.1
+
+- Teletext uses the priority from the setup now, like live TV. It always had a very low
+  one before. A new stream doesn't have to wait for teletext that is no longer read.

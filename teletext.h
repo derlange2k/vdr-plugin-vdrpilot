@@ -7,6 +7,7 @@
 #ifndef __VDRPILOT_TELETEXT_H
 #define __VDRPILOT_TELETEXT_H
 
+#include <atomic>
 #include <map>
 #include <set>
 #include "api.h"
@@ -59,7 +60,7 @@ public:
 };
 
 // Receives the teletext of the channels somebody is reading. A tuner is only occupied if
-// the channel isn't being received anyway, and with a low priority.
+// the channel isn't being received anyway, with the same priority as for live TV.
 class TeletextService {
 private:
   struct Channel {
@@ -77,6 +78,7 @@ private:
   std::mutex mutex;               // protects everything below
   std::condition_variable changed;
   bool stopping = false;
+  std::atomic<int> priority{ -1 }; // not protected by the mutex
   std::map<std::string, std::shared_ptr<Channel>> channels; // by key
   void Work(std::string Key, std::shared_ptr<Channel> Channel);
   bool Release(const std::string &Key);
@@ -85,6 +87,10 @@ public:
   TeletextService(SourceFactory &Factory) :factory(Factory) {}
   ~TeletextService() { Stop(); }
   void Stop(void);
+  void SetPriority(int Priority) { priority = Priority; }
+  // Releases the tuners of other channels that this client or nobody is reading any more,
+  // because a stream of this channel is about to be started.
+  void MakeWay(const std::string &Channel, const std::string &Client);
   // Waits some seconds if the page hasn't been received yet. A client reads only one
   // channel at a time, its previous one is released.
   ApiReply Get(const std::string &Channel, const std::string &Page, const std::string &Sub, const std::string &Client);

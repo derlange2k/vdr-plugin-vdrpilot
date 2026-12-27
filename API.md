@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.22.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.22.1** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -165,7 +165,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.22.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.22.1","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -379,14 +379,14 @@ Errors: `400 bad_text`
 
 A teletext page, 100 to 899, decoded into characters and colours. (0.22.0)
 
-The first request for a channel starts its reception, which needs a tuner unless one already receives the same transponder. All pages that come in are kept, so later requests are mostly answered at once. If the page hasn't been received yet, the reply takes up to 8 s and then has `missing`; just ask again. Stations repeat all their pages about every 30 s.
+The first request for a channel starts its reception, which needs a tuner unless one already receives the same transponder. The tuner is used with the priority from the plugin's setup, like for a stream. (0.22.1) All pages that come in are kept, so later requests are mostly answered at once. If the page hasn't been received yet, the reply takes up to 8 s and then has `missing`; just ask again. Stations repeat all their pages about every 30 s.
 
 Ask again about every 5 s while a page is displayed: pages change, subpages follow each other, and reception ends 30 s after the last request.
 
 | Parameter | Description |
 |---|---|
 | `subpage` | Number of the subpage, one of `subpages`. Without it, the one received last is returned, so the reply rotates like on a TV set. |
-| `client` | Any constant ID of the device. When it asks for another channel, the previous one is released at once. Without it, the IP address counts. |
+| `client` | Any constant ID of the device. When it asks for another channel, the previous one is released at once, also if it starts a stream of another channel. Without it, the IP address counts. |
 
 ```json
 {"channel":"S19.2E-1-1019-10301","name":"Das Erste HD","page":112,"pages":412,"complete":true,

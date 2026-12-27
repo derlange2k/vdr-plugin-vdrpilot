@@ -338,7 +338,8 @@ Teletext is only received while somebody reads it. All pages that come in are ke
 the first page may take up to about 30 seconds and the others mostly appear at once. The
 tuner is released 30 seconds after the last request. Like live TV, this needs a tuner
 that can receive the channel; one that is already tuned to the same transponder is
-shared. The setting "Priority" applies here as well.
+shared. The setting "Priority" applies in the same way as to live TV. A stream takes over
+the tuner at once if its device has read the teletext of another channel before.
 
 Pages are decoded as level 1.5: 25 rows of 40 characters with colors, block graphics,
 double height, flashing and hidden text, for languages with Latin letters. Other

@@ -667,6 +667,8 @@ HttpServer::Response HttpServer::Handle(const Request &Request)
   if (path.size() == 3 && path[0] == "live" && path[2] == "index.m3u8") {
      int status = 500;
      std::string code, message;
+     if (teletext)
+        teletext->MakeWay(UrlDecode(path[1]), Request.client);
      std::shared_ptr<Session> session = manager.Open(UrlDecode(path[1]), Request.client, status, code, message);
      if (!session)
         return Error(status, code, message);

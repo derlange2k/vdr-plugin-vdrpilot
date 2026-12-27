@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.22.0";
+static const char *VERSION        = "0.22.1";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -112,7 +112,7 @@ public:
   virtual bool SetupParse(const char *Name, const char *Value) override;
   virtual const char **SVDRPHelpPages(void) override;
   virtual cString SVDRPCommand(const char *Command, const char *Option, int &ReplyCode) override;
-  void ApplySetup(void) { manager.SetConfig(PilotSetup.Config(device)); }
+  void ApplySetup(void) { manager.SetConfig(PilotSetup.Config(device)); teletext.SetPriority(PilotSetup.Priority); }
   };
 
 // --- cMenuSetupVdrpilot ----------------------------------------------------
