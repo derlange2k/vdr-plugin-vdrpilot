@@ -1,9 +1,9 @@
 This is a "plugin" for the Video Disk Recorder (VDR).
 
 Description:   Live TV (adaptive HLS stream), remote control, programme guide
-               with search, timers, recordings (also as a stream) and an editor
-               for the channel list, for the iOS app "VDR Pilot" and for
-               browsers (web app included)
+               with search, teletext, timers, recordings (also as a stream) and
+               an editor for the channel list, for the iOS app "VDR Pilot" and
+               for browsers (web app included)
 License:       GNU General Public License, version 2 or later (see COPYING);
                includes hls.js 1.7.5, Apache License 2.0 (see web/vendor)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
@@ -331,6 +331,19 @@ is paused, transcoding stops after a minute; it may be continued within four
 hours. If a recording is still running, everything recorded before it was opened
 can be watched. VDR's own resume position is neither used nor changed.
 
+Teletext
+--------
+
+Teletext is only received while somebody reads it. All pages that come in are kept, so
+the first page may take up to about 30 seconds and the others mostly appear at once. The
+tuner is released 30 seconds after the last request. Like live TV, this needs a tuner
+that can receive the channel; one that is already tuned to the same transponder is
+shared. The setting "Priority" applies here as well.
+
+Pages are decoded as level 1.5: 25 rows of 40 characters with colors, block graphics,
+double height, flashing and hidden text, for languages with Latin letters. Other
+alphabets, such as Cyrillic or Greek, aren't supported.
+
 Remote control
 --------------
 
@@ -357,6 +370,8 @@ done.
                                         all channels
   GET    /api/search?q=                 Search the programmes of all channels.
                                         Optional: &descriptions=1
+  GET    /api/teletext/<channel>/<page>  Decoded teletext page, 100 to 899. Optional:
+                                        ?subpage=<number>&client=<any constant ID>
   GET    /api/timers                    Timers (weekday timers: "repeating")
   POST   /api/timers?channel=&start=&stop=&title=
   POST   /api/timers/<id>?newStart=&newStop=&title=&days=&active=
@@ -390,7 +405,8 @@ More errors: 400 bad_timer, bad_time, bad_text, bad_channel, bad_group, bad_posi
 bad_line, no_channels, 409 duplicate_channel, channel_used, last_channel, 500 no_backup,
 413 bad_body, 404 unknown_key, unknown_timer,
 unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,
-in_use_replay, in_use, 500 cant_delete, 503 cant_switch, keys_disabled, too_many_keys.
+in_use_replay, in_use, 500 cant_delete, 503 cant_switch, keys_disabled, too_many_keys,
+and for teletext 400 bad_page, 404 no_teletext.
 
 Pictures without an output device
 ---------------------------------
@@ -435,6 +451,8 @@ Test without VDR
 
   make pilot-test
   ./pilot-test recording.ts      then http://127.0.0.1:3080/live/1/index.m3u8
+  ./pilot-test -t <PID> recording.ts
+                                 then http://127.0.0.1:3080/api/teletext/1/100
   ./pilot-test -r /video/Name/2026-12-24.20.15.1-0.rec -F 25
                                  then http://127.0.0.1:3080/recording/1/index.m3u8
 
@@ -443,10 +461,12 @@ and JavaScript without a build step, so just reload the page after a change. The
 German texts are the keys of the translations in web/locales.
 
   python3 test/mock_vdr.py       then http://127.0.0.1:3999/
+  python3 test/teletext.py > ttx.ts
+                                 writes sample pages for pilot-test -t 256
   python3 test/test_web.py       checks the translations
 
 To install only changes of the web app, use "make install-web". VDR needn't be
 restarted then.
 
-Not included: subtitles, teletext, Dolby multichannel sound (converted to
+Not included: subtitles, Dolby multichannel sound (converted to
 stereo), IPv6.

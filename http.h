@@ -12,6 +12,7 @@
 #include <set>
 #include "api.h"
 #include "picture.h"
+#include "teletext.h"
 #include "session.h"
 
 class HttpServer {
@@ -47,6 +48,7 @@ private:
   SessionManager &manager;
   PictureGrabber &grabber;
   Api *api;
+  TeletextService *teletext = NULL;
   AccessCheck allowed;
   int listener = -1;
   std::thread thread;
@@ -78,6 +80,8 @@ public:
   // Delivers the web app in this directory, whose pages may then control VDR. To be
   // called before Start().
   void SetWebDirectory(const std::string &Directory) { webDirectory = Directory; }
+  // To be called before Start().
+  void SetTeletext(TeletextService *Teletext) { teletext = Teletext; }
   bool Start(int Port);
   void Stop(void);
 };

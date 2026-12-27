@@ -5,10 +5,11 @@
 // view is closed.
 
 import { t } from '../i18n.js';
-import { vdr } from '../api.js';
+import { clientID, vdr } from '../api.js';
 import * as store from '../store.js';
 import { settings } from '../store.js';
 import { button, h, icon, iconButton, placeholder, render, showMenu, spinner } from '../ui.js';
+import { openTeletext } from './teletext.js';
 
 const ASPECT = 16 / 9; // the plugin always delivers this format
 /** After a longer pause live TV starts again, the plugin ends unused streams after 20 s. */
@@ -16,17 +17,6 @@ const MAX_PAUSE = 15000;
 const isSafari = 'WebKitPlaybackTargetAvailabilityEvent' in window;
 /** Phones and tablets stop the page in the background, so the tuner is released there. */
 const isMobile = matchMedia('(pointer: coarse)').matches;
-
-/** Lets the plugin release the previous tuner when switching. Differs between tabs. */
-function clientID() {
-  let id = sessionStorage.getItem('client');
-  if (!id) {
-    // crypto.randomUUID() isn't available without HTTPS.
-    id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-    sessionStorage.setItem('client', id);
-  }
-  return id;
-}
 
 let view; // elements, created when first needed
 let video;
@@ -506,6 +496,7 @@ function update() {
       () => { (isFullscreen ? document.exitFullscreen() : view.element.requestFullscreen()).catch(() => {}); showControls(); }),
     canStartPicture() && key(t('Bild-in-Bild'), 'pip', enterPicture),
     hasAirPlay && key('AirPlay', 'airplay', () => { video.webkitShowPlaybackTargetPicker(); showControls(); }, isExternal ? 'active' : ''),
+    channel?.hasTeletext && key(t('Teletext'), 'teletext', () => openTeletext(channel)),
     audioTracks().length > 1 && key(t('Tonspur'), 'waveform', chooseAudioTrack),
     key(t('Schließen'), 'close', () => close()));
 

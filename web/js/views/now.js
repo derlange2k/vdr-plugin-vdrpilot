@@ -7,6 +7,7 @@ import * as store from '../store.js';
 import { state } from '../store.js';
 import { button, chip, confirmDialog, contextMenu, h, header, icon, iconButton, parents, placeholder, progress, render, sheet, showMenu, spinner } from '../ui.js';
 import { watch } from './player.js';
+import { openTeletext } from './teletext.js';
 
 const channelAddress = (channel) => `#/now/${encodeURIComponent(channel.id)}`;
 const eventAddress = (event, channel) => `${channelAddress(channel)}/${event.id}`;
@@ -259,6 +260,7 @@ function tile(channel, now, showsDescription) {
     return [
       { title: t('Live ansehen'), symbol: 'play', action: () => watch({ channel }) },
       { title: t('Umschalten'), symbol: 'tv-play', action: () => store.switchTo(channel) },
+      channel.hasTeletext && { title: t('Teletext'), symbol: 'teletext', action: () => openTeletext(channel) },
       current && { title: timer ? t('Timer löschen') : t('Aufnehmen'), symbol: timer ? 'record-on' : 'record', action: () => toggleTimer(current, channel) },
       current && { title: t('Wiederholungen suchen'), symbol: 'search', action: () => { location.hash = `${eventAddress(current, channel)}/repeats`; } },
     ];
@@ -341,7 +343,9 @@ export function channelScreen(channelID) {
       channel && h('div', { class: 'channel-head' },
         h('div', null, h('h1', null, channel.name),
           h('div', { class: 'chips' }, chip(t('Kanal %@', channel.number), 'number'), channel.isRadio && chip(t('Radio'), 'radio'))),
-        button(t('Live ansehen'), { symbol: 'play', className: 'prominent', onclick: () => watch({ channel }), 'data-key': 'watch' })),
+        h('div', { class: 'channel-actions' },
+          channel.hasTeletext && button(t('Teletext'), { symbol: 'teletext', onclick: () => openTeletext(channel), 'data-key': 'teletext' }),
+          button(t('Live ansehen'), { symbol: 'play', className: 'prominent', onclick: () => watch({ channel }), 'data-key': 'watch' }))),
       content);
   }
   return { element, update, destroy: everyMinute(update) };

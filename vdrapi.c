@@ -128,6 +128,7 @@ static cJson ChannelObject(const cChannel *Channel)
                 .Add("provider", Channel->Provider())
                 .Add("source", *cSource::ToString(Channel->Source()))
                 .Flag("radio", !Channel->Vpid())
+                .Flag("teletext", Channel->Tpid())
                 .Flag("encrypted", Channel->Ca() >= CA_ENCRYPTED_MIN);
 }
 

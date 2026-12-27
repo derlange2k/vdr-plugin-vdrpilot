@@ -482,7 +482,8 @@ HttpServer::Response HttpServer::HandleApi(const Request &Request, const std::ve
      return Error(413, "bad_body", "the content is too large, incomplete or has no length");
   request.body = Request.body;
   request.address = Request.address;
-  ApiReply reply = api->Handle(request);
+  const bool isTeletext = teletext && request.method == "GET" && request.path.size() == 3 && request.path[0] == "teletext";
+  ApiReply reply = isTeletext ? teletext->Get(request.path[1], request.path[2], request.Arg("subpage"), Request.client) : api->Handle(request);
   if (!reply.error.empty())
      return Error(reply.status, reply.error, reply.message);
   Response r;

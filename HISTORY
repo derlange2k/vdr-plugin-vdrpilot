@@ -156,3 +156,10 @@ VDR Plugin 'vdrpilot' Revision History
 - /api/channels.conf exports the channels in VDR's format and imports such a file. The
   previous list is kept as channels.conf.vdrpilot.
 - The web app has a new section "Channels" for this.
+
+2026-12-27: Version 0.22.0
+
+- Teletext: /api/teletext/<channel>/<page> receives and decodes the pages of a channel,
+  with subpages, colors, block graphics and the links to other pages. Channels tell with
+  "teletext" whether they have it.
+- The web app shows teletext, in the live player and in a channel's programme.

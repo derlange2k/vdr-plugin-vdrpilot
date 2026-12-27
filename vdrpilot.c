@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.21.0";
+static const char *VERSION        = "0.22.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -89,6 +89,7 @@ private:
   cVdrSourceFactory factory;
   SessionManager manager;
   PictureGrabber grabber;
+  TeletextService teletext;
   cVdrApi api;
   HttpServer server;
   cSVDRPhosts hosts;
@@ -177,6 +178,7 @@ void cMenuSetupVdrpilot::Store(void)
 cPluginVdrpilot::cPluginVdrpilot(void)
 :manager(factory)
 ,grabber(factory, CapturePilotOsd)
+,teletext(factory)
 ,api(VERSION, [this](uint32_t Address) { return MayControl(Address); })
 ,server(manager, grabber, [this](uint32_t Address) { return Allowed(Address); }, &api)
 ,haveHosts(false)
@@ -256,6 +258,7 @@ bool cPluginVdrpilot::Start(void)
      }
   if (webDirectory != "off")
      server.SetWebDirectory(webDirectory);
+  server.SetTeletext(&teletext);
   ApplySetup();
   manager.Start();
   // Testing the encoders may take a few seconds, so don't delay VDR's start:
@@ -269,6 +272,7 @@ void cPluginVdrpilot::Stop(void)
   if (probe.joinable())
      probe.join();
   grabber.Stop();
+  teletext.Stop();
   manager.Stop();
   server.Stop();
 }

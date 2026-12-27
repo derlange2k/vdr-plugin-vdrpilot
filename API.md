@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.21.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.22.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -8,6 +8,7 @@ Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of v
 - [Information](#information)
 - [Channels](#channels)
 - [Programme guide](#programme-guide)
+- [Teletext](#teletext)
 - [Timers](#timers)
 - [Recordings](#recordings)
 - [Remote control](#remote-control)
@@ -69,6 +70,7 @@ Two more checks protect against web pages that try to control VDR:
 | GET | [`/api/epg/<channel>`](#get-apiepgchannel) | Schedule of one channel | 0.3.0 |
 | GET | [`/api/epg/repeats/<channel>/<event>`](#get-apiepgrepeatschannelevent) | Other programmes with the same title | 0.10.0 |
 | GET | [`/api/search`](#get-apisearch) | Search the programmes of all channels | 0.17.0 |
+| GET | [`/api/teletext/<channel>/<page>`](#get-apiteletextchannelpage) | Decoded teletext page | 0.22.0 |
 | GET | [`/api/timers`](#get-apitimers) | Timers | 0.3.0 |
 | POST | [`/api/timers`](#post-apitimers) | Create a timer | 0.3.0 |
 | POST | [`/api/timers/<id>`](#post-apitimersid) | Change a timer | 0.11.0 |
@@ -106,6 +108,7 @@ Two more checks protect against web pages that try to control VDR:
 | `source` | string | Source, e.g. `S19.2E`, `C`, `T` |
 | `radio` | `true`, optional | The channel has no picture |
 | `encrypted` | `true`, optional | The channel is encrypted. VDR may still be able to decrypt it. |
+| `teletext` | `true`, optional | The channel has [teletext](#teletext). (0.22.0) |
 | `group` | string, optional | Name of the channel group, only in `/api/channels`. Missing for channels above the first group separator. (0.12.0) |
 
 ### Event
@@ -162,7 +165,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.21.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.22.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -369,6 +372,52 @@ curl 'http://vdr:3080/api/search?q=wild%20mountains&descriptions=1'
 The reply looks like that of `/api/epg/now`, sorted by start time, with at most 200 programmes and the first 1000 bytes of each description. If there are more, it also contains `"more":true`. Unlike the other lists, it only contains channels that are in VDR's channel list. It is empty if nothing has been found.
 
 Errors: `400 bad_text`
+
+## Teletext
+
+### GET /api/teletext/\<channel\>/\<page\>
+
+A teletext page, 100 to 899, decoded into characters and colours. (0.22.0)
+
+The first request for a channel starts its reception, which needs a tuner unless one already receives the same transponder. All pages that come in are kept, so later requests are mostly answered at once. If the page hasn't been received yet, the reply takes up to 8 s and then has `missing`; just ask again. Stations repeat all their pages about every 30 s.
+
+Ask again about every 5 s while a page is displayed: pages change, subpages follow each other, and reception ends 30 s after the last request.
+
+| Parameter | Description |
+|---|---|
+| `subpage` | Number of the subpage, one of `subpages`. Without it, the one received last is returned, so the reply rotates like on a TV set. |
+| `client` | Any constant ID of the device. When it asks for another channel, the previous one is released at once. Without it, the IP address counts. |
+
+```json
+{"channel":"S19.2E-1-1019-10301","name":"Das Erste HD","page":112,"pages":412,"complete":true,
+"previous":111,"next":113,"subpage":2,"subpages":[1,2,3],"received":1798300800,"links":[100,113,200,0],
+"rows":[{"text":" 112  …","fg":"7777…","bg":"0000…","style":"0000…"}, …],
+"jumps":[{"row":7,"column":35,"page":170}]}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `channel`, `name` | string | The channel |
+| `page` | number | Page |
+| `pages` | number | Pages received so far |
+| `complete` | `true`, optional | Probably all pages have been received. A `missing` page doesn't exist then. |
+| `previous`, `next` | number, optional | Neighbouring pages among those received, the first one follows the last |
+| `missing` | `true`, optional | The page hasn't been received. The fields below are missing then. |
+| `subpage`, `subpages` | number, array, optional | This subpage and all received ones. Missing if the page has none. |
+| `received` | number | When the page was received |
+| `links` | array, optional | Pages of the red, green, yellow and blue (cyan) key, 0 for none |
+| `rows` | array | 25 rows, see below. The first one is the header. |
+| `jumps` | array | Page numbers found in the text, with row and column (from 0) of their first digit |
+
+Each row has 40 characters, and each of these strings has one digit per character:
+
+| Field | Description |
+|---|---|
+| `text` | The characters. Block graphics are characters from U+E000 to U+E07F: the lower 6 bits are the parts of a block with 2 columns and 3 lines (1 top left, 2 top right, 4 middle left, 8 middle right, 16 bottom left, 32 bottom right), 64 means that there are gaps between the parts. |
+| `fg`, `bg` | Colours of the character and its background: 0 black, 1 red, 2 green, 3 yellow, 4 blue, 5 magenta, 6 cyan, 7 white |
+| `style` | Optional. Sum of 1 (flashing), 2 (hidden until the user wants to see it) and 4 (double height, reaches into the next row, which is blank there) |
+
+Errors: `400 bad_page`, `404 unknown_channel`, `404 no_teletext`, `503 no_tuner`, `503 shutdown`, `504 no_signal`
 
 ## Timers
 
@@ -722,7 +771,9 @@ Errors have a status other than 200 and this body:
 | 400 | `bad_text` | There is nothing to search for |
 | 400 | `bad_time` | The time is missing or invalid |
 | 400 | `bad_timer` | A parameter is missing or invalid, or VDR rejects the timer |
+| 400 | `bad_page` | The teletext page isn't a number from 100 to 899 or the subpage is invalid |
 | 404 | `unknown_channel` | No such channel |
+| 404 | `no_teletext` | The channel has no teletext |
 | 404 | `unknown_event` | No such programme on this channel |
 | 404 | `unknown_timer` | No such timer |
 | 404 | `unknown_recording` | No such recording |

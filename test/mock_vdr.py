@@ -112,7 +112,7 @@ class Vdr:
                 item["number"] = number
                 number += 1
                 self.channels.append({k: item[k] for k in ("number", "id", "name", "provider", "source")}
-                                     | ({"radio": True} if item["video"].startswith("0") else {}) | ({"group": group} if group else {}))
+                                     | ({"radio": True} if item["video"].startswith("0") else {}) | ({"teletext": True} if item["teletext"][0] != "0" else {}) | ({"group": group} if group else {}))
         if hasattr(self, "current"):
             self.current = next((c for c in self.channels if c["id"] == self.current["id"]), self.channels[0])
 
@@ -236,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
         channel = next((c for c in vdr.channels if path[1:2] == [c["id"]]), None)
         number = int(path[1]) if len(path) > 1 and path[1].isdigit() else 0
         if get and path == ["info"]:
-            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.21.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.22.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
         if get and path == ["channels"]:
             return self.send({"channels": vdr.channels})
         if path[:1] in (["channellist"], ["channels.conf"]) and not vdr.old:

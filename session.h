@@ -39,6 +39,8 @@ public:
   // Returns the number or ID of the channel VDR is tuned to, or an empty string.
   virtual std::string Current(void) = 0;
   virtual std::unique_ptr<StreamSource> Create(const std::string &Key, int Priority) = 0;
+  // Only the packets of the channel's teletext. NULL if it has none.
+  virtual std::unique_ptr<StreamSource> CreateTeletext(const std::string &, int) { return NULL; }
 };
 
 class Session {

@@ -4,11 +4,12 @@
  * See the README file for copyright information and how to reach the author.
  *
  * Usage: pilot-test [-p port] [-e encoder] [-f full frame rate 1|2] [-s segment seconds] [-x max sessions]
- *                   [-c seconds] [-l count] [-m] [-r directory] [-F frames per second] file.ts...
+ *                   [-c seconds] [-l count] [-m] [-r directory] [-F frames per second] [-t pid] file.ts...
  * -c simulates a channel that is encrypted for the first seconds, -l lets the
  * first streams lose their tuner after two seconds. -m shows a menu in the pictures
  * from /grab.jpg, SIGUSR1 switches to the next channel.
  * -r serves a VDR recording as /recording/1/index.m3u8, -F gives its frame rate.
+ * -t gives the PID of the teletext in the files.
  * The files are available as channels 1, 2, ... and are repeated endlessly.
  */
 
@@ -25,11 +26,13 @@ static int EncryptedSeconds = 0;
 static std::atomic<int> LoseCount{ 0 };
 static std::atomic<int> CurrentChannel{ 1 };
 static bool ShowMenu = false;
+static int TeletextPid = 0;
 
 // Feeds a file at the speed given by its PCR.
 class FileSource : public StreamSource {
 private:
   std::string file;
+  int onlyPid;
   std::thread thread;
   std::atomic<bool> stop{ false };
   bool lose = false;
@@ -55,13 +58,14 @@ private:
                 int pid = (p[1] & 0x1F) << 8 | p[2];
                 if (pid >= 0x100 && pid < 0x1000 && Clock::now() - created < std::chrono::seconds(EncryptedSeconds))
                    p[3] |= 0x80;
-                Buffer->Put(p);
+                if (!onlyPid || pid == onlyPid)
+                   Buffer->Put(p);
                 }
           fclose(f);
           }
   }
 public:
-  explicit FileSource(const std::string &File) :file(File) { lose = LoseCount-- > 0; }
+  explicit FileSource(const std::string &File, int OnlyPid = 0) :file(File), onlyPid(OnlyPid) { lose = LoseCount-- > 0; }
   ~FileSource() { stop = true; if (thread.joinable()) thread.join(); }
   bool Start(TsBuffer &Buffer, std::string &) override { thread = std::thread(&FileSource::Feed, this, &Buffer); return true; }
   bool Alive(void) override { return !lose || Clock::now() - created < std::chrono::seconds(2); }
@@ -83,6 +87,10 @@ public:
   std::unique_ptr<StreamSource> Create(const std::string &Key, int) override
   {
     return std::unique_ptr<StreamSource>(new FileSource(files[atoi(Key.c_str()) - 1]));
+  }
+  std::unique_ptr<StreamSource> CreateTeletext(const std::string &Key, int) override
+  {
+    return std::unique_ptr<StreamSource>(TeletextPid ? new FileSource(files[atoi(Key.c_str()) - 1], TeletextPid) : NULL);
   }
 };
 
@@ -136,7 +144,7 @@ int main(int argc, char *argv[])
   TestApi api;
   std::string web, host;
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -148,6 +156,7 @@ int main(int argc, char *argv[])
           case 'F': api.files.framesPerSecond = atof(optarg); break;
           case 'w': web = optarg; break;
           case 'H': host = optarg; break;
+          case 't': TeletextPid = strtol(optarg, NULL, 0); break;
           case 'm': ShowMenu = true; break;
           case 'l': LoseCount = atoi(optarg); break;
           default: return 2;
@@ -165,6 +174,8 @@ int main(int argc, char *argv[])
   manager.Start();
   PictureGrabber grabber(factory, TestMenu);
   HttpServer server(manager, grabber, [](uint32_t Address) { return Address == htonl(INADDR_LOOPBACK); }, &api);
+  TeletextService teletext(factory);
+  server.SetTeletext(&teletext);
   server.SetWebDirectory(web);
   server.AddHostName(host);
   if (!server.Start(config.port))
@@ -172,6 +183,7 @@ int main(int argc, char *argv[])
   while (!Quit)
         usleep(100000);
   grabber.Stop();
+  teletext.Stop();
   manager.Stop();
   server.Stop();
   return 0;

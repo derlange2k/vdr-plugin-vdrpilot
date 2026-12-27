@@ -32,6 +32,7 @@ function describe({ error, message }) {
       return message.includes('encrypted')
         ? t('Der Sender ist verschlüsselt und kann nicht entschlüsselt werden.')
         : t('Der Sender liefert kein Signal.');
+    case 'no_teletext': return t('Dieser Sender hat keinen Teletext.');
     case 'unknown_channel': return t('Der VDR kennt diesen Sender nicht.');
     case 'cant_switch': return t('Der VDR kann nicht auf diesen Sender umschalten.');
     case 'no_picture': return t('Radiosender haben kein Bild.');
@@ -124,7 +125,7 @@ async function since(version, message, request) {
 
 // --- Data ---
 
-const channel = (c) => ({ number: c.number, id: c.id, name: c.name ?? '', isRadio: c.radio ?? false, group: c.group });
+const channel = (c) => ({ number: c.number, id: c.id, name: c.name ?? '', isRadio: c.radio ?? false, hasTeletext: c.teletext ?? false, group: c.group });
 
 function event(e) {
   const start = date(e.start);
@@ -193,6 +194,17 @@ function noneIfMissing(error) {
   throw error;
 }
 
+/** Lets the plugin release the previous tuner when switching. Differs between tabs. */
+export function clientID() {
+  let id = sessionStorage.getItem('client');
+  if (!id) {
+    // crypto.randomUUID() isn't available without HTTPS.
+    id = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    sessionStorage.setItem('client', id);
+  }
+  return id;
+}
+
 export const vdr = {
   async info() {
     const info = await get('/api/info', { timeout: 12 });
@@ -224,6 +236,13 @@ export const vdr = {
   async search(text, inDescriptions, signal) {
     const reply = await get('/api/search', { query: { q: withoutSelectors(text), descriptions: inDescriptions ? 1 : 0 }, signal });
     return { entries: entries(reply), hasMore: reply.more ?? false };
+  },
+  /** A page, which may be `missing` until all are `complete`. The plugin waits for it some seconds. */
+  async teletext(c, page, subpage, client, signal) {
+    const reply = await get(`/api/teletext/${id(c.id)}/${page}`, { query: { client, ...(subpage && { subpage }) }, signal });
+    // Every row has exactly 40 characters.
+    for (const row of reply.rows ?? []) row.text = withoutSelectors(row.text);
+    return reply;
   },
   timers: async () => (await get('/api/timers')).timers.map(timer),
   async recordings() {

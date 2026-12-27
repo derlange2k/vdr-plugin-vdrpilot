@@ -141,6 +141,22 @@ static std::string DescribeDevices(const cChannel *Channel, int Priority)
   return std::string(*cString::sprintf("requested priority %d, CA %X; ", Priority, Channel->Ca())) + s;
 }
 
+// Returns a device that is tuned to the channel, or NULL and an error.
+static cDevice *TunedDevice(const cChannel *Channel, int Priority, std::string &Error)
+{
+  cDevice *Device = GetSharedDevice(Channel);
+  if (Device)
+     return Device;
+  Device = cDevice::GetDevice(Channel, Priority, false);
+  if (!Device)
+     Error = "no free tuner, or the channel can't be decrypted (" + DescribeDevices(Channel, Priority) + ")";
+  else if (!Device->SwitchChannel(Channel, false)) {
+     Error = "the tuner can't switch to this channel (" + DescribeDevices(Channel, Priority) + ")";
+     Device = NULL;
+     }
+  return Device;
+}
+
 bool cVdrSource::Start(TsBuffer &Buffer, std::string &Error)
 {
   // Work with a copy, so that the channels aren't locked while tuning:
@@ -158,18 +174,9 @@ bool cVdrSource::Start(TsBuffer &Buffer, std::string &Error)
   apid = FirstApid(&Channel);
   buffer = &Buffer;
   caDescriptors = CaDescriptors(&Channel); // the CAM gets these when the receiver is attached
-  cDevice *Device = GetSharedDevice(&Channel);
-  if (!Device) {
-     Device = cDevice::GetDevice(&Channel, priority, false);
-     if (!Device) {
-        Error = "no free tuner, or the channel can't be decrypted (" + DescribeDevices(&Channel, priority) + ")";
-        return false;
-        }
-     if (!Device->SwitchChannel(&Channel, false)) {
-        Error = "the tuner can't switch to this channel (" + DescribeDevices(&Channel, priority) + ")";
-        return false;
-        }
-     }
+  cDevice *Device = TunedDevice(&Channel, priority, Error);
+  if (!Device)
+     return false;
   receiver = new cPilotReceiver(&Channel, priority, Buffer);
   if (!Device->AttachReceiver(receiver)) {
      DELETENULL(receiver);
@@ -198,6 +205,85 @@ bool cVdrSource::Alive(void)
   return true;
 }
 
+// --- cTeletextSource -------------------------------------------------------
+
+class cTeletextReceiver : public cReceiver {
+private:
+  TsBuffer &buffer;
+protected:
+  virtual void Receive(const uchar *Data, int Length) override;
+public:
+  cTeletextReceiver(int Pid, int Priority, TsBuffer &Buffer);
+  virtual ~cTeletextReceiver() override { cReceiver::Detach(); }
+  };
+
+// Without a channel, because this would add all of its PIDs.
+cTeletextReceiver::cTeletextReceiver(int Pid, int Priority, TsBuffer &Buffer)
+:cReceiver(NULL, Priority)
+,buffer(Buffer)
+{
+  AddPid(Pid);
+}
+
+void cTeletextReceiver::Receive(const uchar *Data, int Length)
+{
+  for ( ; Length >= TS_SIZE; Data += TS_SIZE, Length -= TS_SIZE) {
+      if (*Data == TS_SYNC_BYTE)
+         buffer.Put(Data);
+      }
+}
+
+class cTeletextSource : public StreamSource {
+private:
+  tChannelID channelID;
+  int priority;
+  int tpid;
+  cTeletextReceiver *receiver;
+public:
+  cTeletextSource(tChannelID ChannelID, int Priority, int Tpid) :channelID(ChannelID), priority(Priority), tpid(Tpid), receiver(NULL) {}
+  virtual ~cTeletextSource() override { delete receiver; }
+  virtual bool Start(TsBuffer &Buffer, std::string &Error) override;
+  virtual bool Alive(void) override;
+  };
+
+bool cTeletextSource::Start(TsBuffer &Buffer, std::string &Error)
+{
+  cChannel Channel; // a copy, see above
+  {
+    LOCK_CHANNELS_READ;
+    const cChannel *c = Channels->GetByChannelID(channelID);
+    if (!c) {
+       Error = "the channel doesn't exist any more";
+       return false;
+       }
+    Channel = *c;
+  }
+  // The teletext of encrypted channels usually isn't encrypted. If it is, a CAM wouldn't
+  // help, because VDR doesn't tell it about this PID. So any device will do:
+  static const int NoCa[] = { 0 };
+  Channel.SetNumber(0); // not to be logged as a change of this channel
+  Channel.SetCaIds(NoCa);
+  cDevice *Device = TunedDevice(&Channel, priority, Error);
+  if (!Device)
+     return false;
+  receiver = new cTeletextReceiver(tpid, priority, Buffer);
+  if (!Device->AttachReceiver(receiver)) {
+     DELETENULL(receiver);
+     Error = "the tuner doesn't accept another receiver";
+     return false;
+     }
+  return true;
+}
+
+bool cTeletextSource::Alive(void)
+{
+  if (!receiver || !receiver->IsAttached())
+     return false;
+  LOCK_CHANNELS_READ;
+  const cChannel *Channel = Channels->GetByChannelID(channelID);
+  return Channel && Channel->Tpid() == tpid;
+}
+
 // --- cVdrSourceFactory -----------------------------------------------------
 
 bool cVdrSourceFactory::Resolve(const std::string &Channel, std::string &Key, std::string &Name)
@@ -220,4 +306,14 @@ std::string cVdrSourceFactory::Current(void)
 std::unique_ptr<StreamSource> cVdrSourceFactory::Create(const std::string &Key, int Priority)
 {
   return std::unique_ptr<StreamSource>(new cVdrSource(tChannelID::FromString(Key.c_str()), Priority));
+}
+
+std::unique_ptr<StreamSource> cVdrSourceFactory::CreateTeletext(const std::string &Key, int Priority)
+{
+  const tChannelID ChannelID = tChannelID::FromString(Key.c_str());
+  LOCK_CHANNELS_READ;
+  const cChannel *Channel = Channels->GetByChannelID(ChannelID);
+  if (!Channel || !Channel->Tpid())
+     return NULL;
+  return std::unique_ptr<StreamSource>(new cTeletextSource(ChannelID, Priority, Channel->Tpid()));
 }
