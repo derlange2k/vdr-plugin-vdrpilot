@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.23.0";
+static const char *VERSION        = "0.24.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -179,7 +179,7 @@ cPluginVdrpilot::cPluginVdrpilot(void)
 :manager(factory)
 ,grabber(factory, CapturePilotOsd)
 ,teletext(factory)
-,api(VERSION, [this](uint32_t Address) { return MayControl(Address); })
+,api(VERSION, [this](uint32_t Address) { return MayControl(Address); }, factory, manager)
 ,server(manager, grabber, [this](uint32_t Address) { return Allowed(Address); }, &api)
 ,haveHosts(false)
 {
@@ -272,6 +272,7 @@ void cPluginVdrpilot::Stop(void)
   if (probe.joinable())
      probe.join();
   grabber.Stop();
+  api.Stop();
   teletext.Stop();
   manager.Stop();
   server.Stop();

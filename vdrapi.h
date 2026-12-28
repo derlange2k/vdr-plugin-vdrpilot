@@ -14,6 +14,9 @@
 #include <time.h>
 #include "api.h"
 #include "format.h"
+#include "probe.h"
+#include "session.h"
+#include "system.h"
 
 class cJson;
 class cRecording;
@@ -28,8 +31,16 @@ private:
   std::mutex grabMutex;
   std::chrono::steady_clock::time_point grabFailed;
   FormatCache formats;
+  SessionManager &manager;
+  ChannelProbe probe;
+  std::mutex systemMutex; // protects the following members
+  SystemMonitor monitor;
+  std::string systemReply;
+  std::chrono::steady_clock::time_point systemTime;
   bool AddFormat(cJson &Json, const cRecording *Recording);
   ApiReply Info(void);
+  ApiReply System(void);
+  std::string LiveJson(void);
   ApiReply Channels(void);
   ApiReply ChannelList(void);
   ApiReply ChannelData(const std::string &Id);
@@ -55,7 +66,8 @@ private:
   ApiReply DeleteRecording(int Id, const ApiRequest &Request);
   ApiReply Play(int Id, const ApiRequest &Request);
 public:
-  cVdrApi(const char *Version, AccessCheck Allowed);
+  cVdrApi(const char *Version, AccessCheck Allowed, SourceFactory &Factory, SessionManager &Manager);
+  void Stop(void) { probe.Stop(); }
   void SetCacheDirectory(const std::string &Directory) { formats.Load(Directory + "/formats"); }
   virtual bool Allowed(uint32_t Address) override { return allowed(Address); }
   virtual ApiReply Handle(const ApiRequest &Request) override;

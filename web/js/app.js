@@ -23,7 +23,7 @@ const routes = [
   [/^recordings\/(\d+)$/, recordingScreen],
   [/^teletext(?:\/([^/]+))?$/, teletextScreen],
   [/^remote$/, remoteScreen],
-  [/^settings(?:\/(server|appearance|remote|timers))?$/, settingsScreen],
+  [/^settings(?:\/(server|status|appearance|remote|timers))?$/, settingsScreen],
 ];
 
 let screen;

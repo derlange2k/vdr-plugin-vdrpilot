@@ -13,6 +13,7 @@ so on (--media). Like the plugin it rejects requests that contain an "Origin" he
 import argparse
 import base64
 import json
+import math
 import mimetypes
 import re
 import threading
@@ -115,6 +116,34 @@ class Vdr:
                                      | ({"radio": True} if item["video"].startswith("0") else {}) | ({"teletext": True} if item["teletext"][0] != "0" else {}) | ({"group": group} if group else {}))
         if hasattr(self, "current"):
             self.current = next((c for c in self.channels if c["id"] == self.current["id"]), self.channels[0])
+
+    def system(self):
+        """The state of a computer with two tuners, whose load goes up and down."""
+        t = time.time()
+        cores = [round(22 + 18 * math.sin(t / 9 + n * 1.7) + 6 * math.sin(t * 1.3 + n), 1) for n in range(8)]
+        event = next((e for e in self.events(self.current) if e["start"] <= t < e["start"] + e["duration"]), None)
+        gb = 10 ** 9
+        return {
+            "vdr": {"version": "2.6.0", "plugin": "0.24.0", "timers": 3, "recording": 1, "channels": len(self.channels),
+                    "recordings": len(self.recordings), "encoder": "h264_vaapi", "ffmpeg": "4.4.2"},
+            "process": {"load": round(6 + 2 * math.sin(t / 5), 1), "memory": 212 * 10 ** 6, "uptime": 266400},
+            "system": {"host": "vdr", "os": "Ubuntu 22.04.5 LTS", "kernel": "Linux 5.15.0-130-generic", "cpu": "Intel(R) Core(TM) i5-10400 CPU @ 2.90GHz",
+                       "load": round(sum(max(c, 0) for c in cores) / 8, 1), "cores": [max(c, 0) for c in cores], "average": [1.42, 1.18, 0.97],
+                       "temperature": 47.0, "memory": {"total": 16 * gb, "free": 11 * gb}, "swap": {"total": 2 * gb, "free": 2 * gb}, "uptime": 1987200},
+            "disk": {"total": 8000 * gb, "free": 2200 * gb},
+            "live": {"channel": self.current, **({"event": {k: event[k] for k in ("id", "start", "duration", "title")}} if event else {}),
+                     "video": {"codec": "H.264", "width": 1280, "height": 720, "hertz": 50, "aspect": "16:9", "bits": 8, "kbps": 11340},
+                     "audio": [{"codec": "MPEG Audio", "name": "Deutsch", "channels": 2, "sampleRate": 48000, "kbps": 256, "current": True},
+                               {"codec": "MPEG Audio", "name": "Audio 2", "channels": 2, "sampleRate": 48000, "kbps": 192},
+                               {"codec": "Dolby Digital", "name": "Deutsch", "channels": 6, "sampleRate": 48000, "kbps": 448}]},
+            "tuners": [
+                {"number": 1, "name": "STV090x Multistandard", "type": "DVB-S2", "lock": True, "receiving": True, "strength": 78 + round(2 * math.sin(t)), "quality": 100,
+                 "dBm": -48.2, "cnr": 14.6, "source": "S19.2E", "frequency": 11494000, "sourceName": "Astra 1KR/1L/1M/1N/2C", "live": True, "recordings": ["Tatort"]},
+                {"number": 2, "name": "STV090x Multistandard", "type": "DVB-S2", "lock": True, "receiving": True, "strength": 71, "quality": 44,
+                 "cnr": 7.1, "source": "S19.2E", "frequency": 11362000, "sourceName": "Astra 1KR/1L/1M/1N/2C", "streams": ["ZDF HD"]},
+                {"number": 3, "name": "Montage Technology DS3103", "type": "DVB-S2"}],
+            "streams": [{"name": "ZDF HD", "clients": 2}],
+        }
 
     def entry_ids(self):
         """The IDs of all entries. Like in the plugin, those of groups depend on their text and position."""
@@ -236,7 +265,9 @@ class Handler(BaseHTTPRequestHandler):
         channel = next((c for c in vdr.channels if path[1:2] == [c["id"]]), None)
         number = int(path[1]) if len(path) > 1 and path[1].isdigit() else 0
         if get and path == ["info"]:
-            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.23.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.24.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+        if get and path == ["system"] and not vdr.old:
+            return self.send(vdr.system())
         if get and path == ["channels"]:
             return self.send({"channels": vdr.channels})
         if path[:1] in (["channellist"], ["channels.conf"]) and not vdr.old:

@@ -77,7 +77,7 @@ static std::string JsonList(const std::vector<std::string> &List)
 
 // DVB uses three letter codes, HLS wants the shortest form. Broadcasters use
 // "mis", "mul" and "qaa"... for things like audio description or original sound.
-static void AudioName(const char *Code, AVCodecID Codec, int Track, std::string &Name, std::string &Language)
+void AudioName(const char *Code, AVCodecID Codec, int Track, std::string &Name, std::string &Language)
 {
   static const struct { const char *code; const char *tag; const char *name; } Languages[] = {
     { "deu", "de", "Deutsch" }, { "ger", "de", "Deutsch" }, { "eng", "en", "English" },
@@ -1102,6 +1102,15 @@ void SessionManager::Reap(void)
            lock.lock();
            }
         }
+}
+
+std::vector<SessionManager::Info> SessionManager::List(void) const
+{
+  std::vector<Info> l;
+  std::lock_guard<std::mutex> lock(mutex);
+  for (auto &i : sessions)
+      l.push_back({ i.second->key, i.second->name, i.second->IsRecording(), int(i.second->clients.size()) });
+  return l;
 }
 
 std::string SessionManager::StatusJson(void)

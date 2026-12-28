@@ -181,10 +181,18 @@ public:
   std::shared_ptr<Session> Find(const std::string &Id) const;
   void Leave(const std::string &Client); // closes sessions nobody else is using
   int Count(void) const;
+  struct Info {
+    std::string key, name;    // the key of a channel is its ID
+    bool recording;
+    int clients;
+  };
+  std::vector<Info> List(void) const;
   std::string StatusJson(void);
 };
 
 std::string JsonString(const std::string &s);
+// A track's name for the user and the short form of its language, if known.
+void AudioName(const char *Code, AVCodecID Codec, int Track, std::string &Name, std::string &Language);
 // Replaces everything that isn't valid UTF-8.
 std::string ValidUtf8(const std::string &s);
 

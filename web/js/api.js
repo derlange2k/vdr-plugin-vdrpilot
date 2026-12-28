@@ -211,6 +211,8 @@ export const vdr = {
     if (!info.vdr) throw notThePlugin();
     return { vdr: info.vdr, name: info.name, plugin: info.plugin, channel: info.channel && channel(info.channel) };
   },
+  /** Tuners, current channel and the computer, about once a second at most (plugin 0.24). */
+  system: () => since('0.24', t('Für den Status braucht der VDR das Plugin vdrpilot ab Version 0.24.'), () => get('/api/system', { timeout: 12 })),
   channels: async () => (await get('/api/channels')).channels.map(channel),
   /** All channels and separators as VDR's menu shows them, to change them (plugin 0.21). */
   channelList: () => forChannels(async () => {

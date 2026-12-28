@@ -172,3 +172,10 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-27: Version 0.23.0
 
 - The web app has a new section "Teletext", where the channel can be chosen.
+
+2026-12-28: Version 0.24.0
+
+- /api/system tells the state of the tuners with signal strength and quality, the current
+  channel with resolution, format and audio tracks, and the load of the processor, memory
+  and disk. The format is read from the stream, with a very low priority.
+- The web app shows this in the settings under "Status".

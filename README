@@ -2,8 +2,9 @@ This is a "plugin" for the Video Disk Recorder (VDR).
 
 Description:   Live TV (adaptive HLS stream), remote control, programme guide
                with search, teletext, timers, recordings (also as a stream) and
-               an editor for the channel list, for the iOS app "VDR Pilot" and
-               for browsers (web app included)
+               an editor for the channel list and the state of tuners and
+               server, for the iOS app "VDR Pilot" and for browsers (web app
+               included)
 License:       GNU General Public License, version 2 or later (see COPYING);
                includes hls.js 1.7.5, Apache License 2.0 (see web/vendor)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
@@ -348,6 +349,15 @@ Pages are decoded as level 1.5: 25 rows of 40 characters with colors, block grap
 double height, flashing and hidden text, for languages with Latin letters. Other
 alphabets, such as Cyrillic or Greek, aren't supported.
 
+State of tuners and server
+--------------------------
+
+The settings of both apps have a page "Status": tuners with signal strength and quality,
+the current channel with resolution, format and audio tracks, and the load of processor,
+memory and disk. To detect the format, the plugin receives the current channel for a few
+seconds with the lowest priority, and only while somebody looks at this page. The values
+of the server are read from /proc and /sys.
+
 Remote control
 --------------
 
@@ -357,6 +367,8 @@ since 1970. Fields that have no value or are "false" are left out. {} means:
 done.
 
   GET    /api/info                      Versions, name, current channel
+  GET    /api/system                    Tuners with signal quality, format of the current
+                                        channel, load of the computer
   GET    /api/channels                  Channel list
   GET    /api/channellist               Channel list with separators, to edit it
   GET    /api/channellist/<id>          All data of a channel

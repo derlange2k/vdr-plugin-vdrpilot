@@ -1,13 +1,14 @@
-// Tab "Einstellungen": overview with four sub-screens.
+// Tab "Einstellungen": overview with five sub-screens.
 
 import { t } from '../i18n.js';
 import * as store from '../store.js';
 import { settings, state } from '../store.js';
+import { statusScreen } from './status.js';
 import { button, h, header, icon, render, spinner } from '../ui.js';
 
 const accents = { blue: 'Blau', teal: 'Türkis', green: 'Grün', orange: 'Orange', red: 'Rot', pink: 'Pink', purple: 'Violett', indigo: 'Indigo' };
 
-export const settingsScreen = (page) => ({ server: serverScreen, appearance, remote, timers }[page] ?? overview)();
+export const settingsScreen = (page) => ({ server: serverScreen, status: statusScreen, appearance, remote, timers }[page] ?? overview)();
 
 const screen = (title, ...content) => h('div', { class: 'screen narrow' }, header({ title, back: '#/settings' }), content);
 const group = (title, rows, footer) => h('section', { class: 'group' }, title && h('h2', null, title), h('div', { class: 'rows' }, rows), footer && h('p', { class: 'footer' }, footer));
@@ -19,6 +20,7 @@ function overview() {
   const link = (title, symbol, page, value) => h('a', { class: 'form-row link', href: `#/settings/${page}`, 'data-key': page }, icon(symbol), h('span', null, title), value && h('em', null, value), icon('right'));
   const update = () => render(element, header({ title: t('Einstellungen'), large: true }), group(undefined, [
     link(t('VDR Server'), 'server', 'server', { connected: t('Verbunden'), failed: t('Keine Verbindung') }[state.connection]),
+    link(t('Status'), 'gauge', 'status'),
     link(t('Darstellung'), 'palette', 'appearance', t(accents[settings.accent])),
     link(t('Fernbedienung'), 'remote', 'remote'),
     link(t('Timer'), 'timer', 'timers'),

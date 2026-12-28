@@ -63,6 +63,8 @@ const paths = {
   'refresh': 'M20 11a8 8 0 1 0-2 6.2M20 4.5V11h-6.5',
   'search': 'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5L21 21',
   'server': 'M4 4h16v7H4zM4 13h16v7H4zM7.5 7.5h.01M7.5 16.5h.01',
+  'gauge': 'M4.5 18a9 9 0 1 1 15 0M12 14l4-5M12 14h.01',
+  'chip': 'M6.5 6.5h11v11h-11zM10 10h4v4h-4zM9 3v3.500M15 3v3.500M9 17.500V21M15 17.500V21M3 9h3.500M3 15h3.500M17.500 9H21M17.500 15H21',
   'palette': 'M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2 0-1.7.8-2.5 2.5-2.5H18a3 3 0 0 0 3-3C21 7 17 3 12 3M7.5 11.5h.01M10 7.5h.01M14.5 7.5h.01M17 11h.01',
   'antenna': 'M12 11a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M12 14v7M8 8.5a5.7 5.7 0 0 0 0 8M16 8.5a5.7 5.7 0 0 1 0 8M5 5.5a9.9 9.9 0 0 0 0 14M19 5.5a9.9 9.9 0 0 1 0 14',
   'expand': 'M13.5 10.5L20 4M14.5 4H20v5.5M10.5 13.5L4 20M9.5 20H4v-5.5',
@@ -238,6 +240,20 @@ export function render(container, ...children) {
   const key = container.contains(active) ? active.dataset.key : undefined;
   container.replaceChildren(...children.flat(Infinity).filter(Boolean));
   if (key) container.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+
+/** Makes `element` look like `next` and keeps what is equal, so that changed values can move. */
+export function morph(element, next) {
+  if (element.nodeType !== next.nodeType || element.nodeName !== next.nodeName) return element.replaceWith(next);
+  if (element.nodeType !== Node.ELEMENT_NODE) {
+    if (element.data !== next.data) element.data = next.data;
+    return;
+  }
+  for (const { name } of [...element.attributes]) if (!next.hasAttribute(name)) element.removeAttribute(name);
+  for (const { name, value } of next.attributes) if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  const [old, children] = [[...element.childNodes], [...next.childNodes]];
+  children.forEach((child, index) => (index < old.length ? morph(old[index], child) : element.append(child)));
+  old.slice(children.length).forEach((child) => child.remove());
 }
 
 /** Address of the screen that each sub-screen was opened from. */

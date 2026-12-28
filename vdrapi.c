@@ -39,6 +39,7 @@
 #define MAX_TEXT    1000        // bytes of a description in a list of all channels
 #define MAX_REPEATS 100
 #define MAX_FOUND   200
+#define SYSTEM_TIME 1000        // ms, several apps get the same reply
 #define MAX_TIMER   (24 * 3600) // seconds
 
 // --- JSON ------------------------------------------------------------------
@@ -94,6 +95,7 @@ private:
 public:
   cJson &Add(const char *Name, const char *Value) { return Value && *Value ? Raw(Name, Text(Value)) : *this; }
   cJson &Add(const char *Name, long long Value) { return Raw(Name, std::to_string(Value)); }
+  cJson &Number(const char *Name, double Value, int Digits) { return Raw(Name, Decimal(Value, Digits)); }
   cJson &Flag(const char *Name, bool Value) { return Value ? Raw(Name, "true") : *this; }
   cJson &Object(const char *Name, const std::string &Value) { return Raw(Name, Value); }
   std::string Get(void) const { return "{" + s + "}"; }
@@ -191,9 +193,11 @@ static time_t TimerStart(const cTimer *Timer)
 
 // --- cVdrApi ---------------------------------------------------------------
 
-cVdrApi::cVdrApi(const char *Version, AccessCheck Allowed)
+cVdrApi::cVdrApi(const char *Version, AccessCheck Allowed, SourceFactory &Factory, SessionManager &Manager)
 :version(Version)
 ,allowed(Allowed)
+,manager(Manager)
+,probe(Factory)
 {
 }
 
@@ -208,6 +212,8 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
   if (Get) {
      if (p.size() == 1 && What == "info")
         return Info();
+     if (p.size() == 1 && What == "system")
+        return System();
      if (p.size() == 1 && What == "channels")
         return Channels();
      if (p.size() == 1 && What == "channels.conf")
@@ -1133,6 +1139,209 @@ ApiReply cVdrApi::Recordings(void)
   if (!Disk.empty())
      j.Object("disk", Disk);
   return Reply(j.Get());
+}
+
+// --- State of the system ---------------------------------------------------
+
+struct Tuner {
+  cDevice *device;
+  cJson json;
+  std::string recordings, streams;
+};
+
+static void AddName(std::string &List, const std::string &Name)
+{
+  List += (List.empty() ? "" : ",") + JsonString(Name);
+}
+
+// In kHz. Depending on the source, channels.conf contains MHz, kHz or Hz.
+static int FrequencyKHz(const cChannel *Channel)
+{
+  int f = Channel->Frequency();
+  if (Channel->IsSat()) {
+     while (f > 20000)
+           f /= 1000;
+     return f * 1000;
+     }
+  while (f > 1000000)
+        f /= 1000;
+  return f < 1000 ? f * 1000 : f;
+}
+
+// Asks the drivers, so this is done without locking any of VDR's lists.
+static std::vector<Tuner> Tuners(void)
+{
+  std::vector<Tuner> List;
+  for (int i = 0; i < cDevice::NumDevices(); i++) {
+      cDevice *d = cDevice::GetDevice(i);
+      if (!d || d->NumProvidedSystems() <= 0)
+         continue; // only an output device
+      Tuner t;
+      t.device = d;
+      t.json.Add("number", d->DeviceNumber() + 1).Add("name", *d->DeviceName()).Add("type", *d->DeviceType());
+      const bool Lock = d->HasLock();
+      t.json.Flag("lock", Lock).Flag("receiving", d->Receiving());
+      if (Lock) {
+         int Strength = d->SignalStrength();
+         int Quality = d->SignalQuality();
+         if (Strength >= 0)
+            t.json.Add("strength", std::min(Strength, 100));
+         if (Quality >= 0)
+            t.json.Add("quality", std::min(Quality, 100));
+         int Valid = 0;
+         double Dbm = 0, Cnr = 0;
+         if (d->SignalStats(Valid, &Dbm, &Cnr)) {
+            if (Valid & DTV_STAT_VALID_STRENGTH)
+               t.json.Number("dBm", Dbm, 1);
+            if (Valid & DTV_STAT_VALID_CNR)
+               t.json.Number("cnr", Cnr, 1);
+            }
+         // Only numbers, because the tuner may get another channel at any time:
+         if (const cChannel *Channel = d->GetCurrentlyTunedTransponder()) {
+            if (Channel->Source() && Channel->Frequency()) {
+               t.json.Add("source", *cSource::ToString(Channel->Source())).Add("frequency", FrequencyKHz(Channel));
+               if (const cSource *Source = Sources.Get(Channel->Source()))
+                  t.json.Add("sourceName", Source->Description());
+               }
+            }
+         }
+      List.push_back(t);
+      }
+  return List;
+}
+
+// The tuner that most likely receives a channel. VDR doesn't tell which receiver
+// belongs to which device.
+static Tuner *FindTuner(std::vector<Tuner> &List, const cChannel *Channel)
+{
+  for (Tuner &t : List) {
+      if (t.device->Receiving() && t.device->IsTunedToTransponder(Channel))
+         return &t;
+      }
+  return NULL;
+}
+
+std::string cVdrApi::LiveJson(void)
+{
+  cJson j;
+  std::string Key;
+  int AudioPid = 0;
+  cDevice *Primary = cDevice::PrimaryDevice();
+  const bool Output = Primary && Primary->HasDecoder() && !PilotOsdActive();
+  if (Output) {
+     j.Add("output", *Primary->DeviceName()).Flag("replaying", Primary->Replaying() && !Primary->Transferring());
+     if (const tTrackId *Track = Primary->GetTrack(Primary->GetCurrentAudioTrack()))
+        AudioPid = Track->id;
+     }
+  {
+    LOCK_CHANNELS_READ;
+    const cChannel *Channel = Channels->GetByNumber(cDevice::CurrentChannel());
+    if (!Channel)
+       return "";
+    Key = *Channel->GetChannelID().ToString();
+    j.Object("channel", ChannelJson(Channel));
+    LOCK_SCHEDULES_READ;
+    const cSchedule *Schedule = Schedules->GetSchedule(Channel);
+    if (const cEvent *Event = Schedule ? Schedule->GetPresentEvent() : NULL)
+       j.Object("event", EventJson(Event, 0));
+  }
+  const ChannelFormat f = probe.Get(Key);
+  j.Flag("scanning", !f.complete && f.error.empty()).Add("error", f.error.c_str());
+  if (!f.complete)
+     return j.Get();
+  if (!f.codec.empty()) {
+     cJson v;
+     v.Add("codec", f.codec.c_str()).Add("width", f.width).Add("height", f.height).Flag("interlaced", f.interlaced);
+     if (f.hertz > 0)
+        v.Number("hertz", f.hertz, 2);
+     v.Add("aspect", f.aspect.c_str()).Add("hdr", f.hdr.c_str());
+     if (f.bits > 0)
+        v.Add("bits", f.bits);
+     if (f.kbps > 0)
+        v.Add("kbps", f.kbps);
+     j.Object("video", v.Get());
+     }
+  std::string Audio;
+  for (const AudioFormat &a : f.audio) {
+      cJson t;
+      t.Add("codec", a.codec.c_str()).Add("name", a.name.c_str());
+      if (a.channels > 0)
+         t.Add("channels", a.channels);
+      if (a.sampleRate > 0)
+         t.Add("sampleRate", a.sampleRate);
+      if (a.kbps > 0)
+         t.Add("kbps", a.kbps);
+      AddTo(Audio, t.Flag("current", AudioPid && a.pid == AudioPid).Get());
+      }
+  return j.Object("audio", "[" + Audio + "]").Get();
+}
+
+ApiReply cVdrApi::System(void)
+{
+  std::lock_guard<std::mutex> lock(systemMutex);
+  auto Now = std::chrono::steady_clock::now();
+  if (!systemReply.empty() && Now - systemTime < std::chrono::milliseconds(SYSTEM_TIME))
+     return Reply(systemReply);
+  std::string Computer, Process, Streams;
+  monitor.Get(Computer, Process);
+  const std::string Disk = DiskJson();
+  const std::string Live = LiveJson();
+  const std::vector<SessionManager::Info> Sessions = manager.List();
+  std::vector<Tuner> Devices = Tuners();
+  cJson j, v;
+  v.Add("version", VDRVERSION).Add("plugin", version);
+  {
+    LOCK_TIMERS_READ;
+    LOCK_CHANNELS_READ;
+    int Active = 0, Recordings = 0, Count = 0;
+    for (const cTimer *Timer = Timers->First(); Timer; Timer = Timers->Next(Timer)) {
+        if (Timer->Remote() || !Timer->Channel())
+           continue;
+        Active += Timer->HasFlags(tfActive) ? 1 : 0;
+        if (Timer->Recording()) {
+           Recordings++;
+           if (Tuner *t = FindTuner(Devices, Timer->Channel()))
+              AddName(t->recordings, ToUtf8(Timer->File()));
+           }
+        }
+    for (const cChannel *Channel = Channels->First(); Channel; Channel = Channels->Next(Channel))
+        Count += Channel->GroupSep() ? 0 : 1;
+    v.Add("timers", Active).Add("recording", Recordings).Add("channels", Count);
+    if (const cChannel *Channel = Channels->GetByNumber(cDevice::CurrentChannel())) {
+       cDevice *Actual = cDevice::ActualDevice();
+       for (Tuner &t : Devices)
+           t.json.Flag("live", t.device == Actual && t.device->IsTunedToTransponder(Channel));
+       }
+    for (const SessionManager::Info &s : Sessions) {
+        AddTo(Streams, cJson().Object("name", JsonString(ToUtf8(s.name.c_str()))).Flag("recording", s.recording).Add("clients", s.clients).Get());
+        const cChannel *Channel = s.recording ? NULL : Channels->GetByChannelID(tChannelID::FromString(s.key.c_str()));
+        if (Tuner *t = Channel ? FindTuner(Devices, Channel) : NULL)
+           AddName(t->streams, ToUtf8(Channel->Name()));
+        }
+  }
+  {
+    LOCK_RECORDINGS_READ;
+    v.Add("recordings", Recordings->Count());
+  }
+  std::string List;
+  for (Tuner &t : Devices) {
+      if (!t.recordings.empty())
+         t.json.Object("recordings", "[" + t.recordings + "]");
+      if (!t.streams.empty())
+         t.json.Object("streams", "[" + t.streams + "]");
+      AddTo(List, t.json.Get());
+      }
+  std::shared_ptr<const CodecReport> Codecs = manager.Codecs();
+  v.Add("encoder", Codecs->video.name.c_str()).Add("ffmpeg", av_version_info());
+  j.Object("vdr", v.Get()).Object("process", Process).Object("system", Computer);
+  if (!Disk.empty())
+     j.Object("disk", Disk);
+  if (!Live.empty())
+     j.Object("live", Live);
+  j.Object("tuners", "[" + List + "]").Object("streams", "[" + Streams + "]");
+  systemReply = j.Get();
+  systemTime = std::chrono::steady_clock::now();
+  return Reply(systemReply);
 }
 
 static ApiReply UnknownRecording(void)

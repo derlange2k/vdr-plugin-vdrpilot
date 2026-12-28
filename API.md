@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.23.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.24.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -56,6 +56,7 @@ Two more checks protect against web pages that try to control VDR:
 | Method | Address | Purpose | Since |
 |---|---|---|---|
 | GET | [`/api/info`](#get-apiinfo) | Versions, name and current channel | 0.3.0 |
+| GET | [`/api/system`](#get-apisystem) | Tuners, format of the current channel, load of the computer | 0.24.0 |
 | GET | [`/api/channels`](#get-apichannels) | Channel list | 0.3.0 |
 | GET | [`/api/channellist`](#get-apichannellist) | Channel list with separators, to edit it | 0.21.0 |
 | GET | [`/api/channellist/<id>`](#get-apichannellistid) | All data of a channel | 0.21.0 |
@@ -165,7 +166,7 @@ curl http://vdr:3080/api/info
 ```
 
 ```json
-{"api":1,"plugin":"0.23.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
+{"api":1,"plugin":"0.24.0","vdr":"2.6.0","name":"vdr","channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","provider":"ARD","source":"S19.2E"}}
 ```
 
 | Field | Type | Description |
@@ -175,6 +176,73 @@ curl http://vdr:3080/api/info
 | `vdr` | string | Version of VDR |
 | `name` | string | VDR's name (SVDRP host name in VDR's setup) |
 | `channel` | [Channel](#channel), optional | The channel VDR is currently tuned to |
+
+### GET /api/system
+
+(0.24.0) What VDR and its computer are doing, meant to be shown and refreshed every few seconds. The plugin measures at most once a second, no matter how many clients ask.
+
+```json
+{"vdr":{"version":"2.6.0","plugin":"0.24.0","timers":3,"recording":1,"channels":214,"recordings":187,"encoder":"h264_vaapi","ffmpeg":"4.4.2"},
+ "process":{"load":6.1,"memory":212000000,"uptime":266400},
+ "system":{"host":"vdr","os":"Ubuntu 22.04.5 LTS","kernel":"Linux 5.15.0-130-generic","cpu":"Intel(R) Core(TM) i5-10400 CPU @ 2.90GHz","load":22.4,"cores":[31.0,18.2,24.1,16.3],"average":[1.42,1.18,0.97],"temperature":47.0,"memory":{"total":16000000000,"free":11000000000},"swap":{"total":2000000000,"free":2000000000},"uptime":1987200},
+ "disk":{"total":8000000000000,"free":2200000000000},
+ "live":{"channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","source":"S19.2E"},"event":{"id":4711,"start":1798488000,"duration":900,"title":"Tagesschau"},"video":{"codec":"H.264","width":1280,"height":720,"hertz":50.00,"aspect":"16:9","bits":8,"kbps":11340},"audio":[{"codec":"MPEG Audio","name":"Deutsch","channels":2,"sampleRate":48000,"kbps":256}]},
+ "tuners":[{"number":1,"name":"STV090x Multistandard","type":"DVB-S2","lock":true,"receiving":true,"strength":78,"quality":100,"dBm":-48.2,"cnr":14.6,"source":"S19.2E","frequency":11494000,"sourceName":"Astra 1KR/1L/1M/1N/2C","live":true,"recordings":["Tatort"]}],
+ "streams":[]}
+```
+
+Whatever the computer or a driver doesn't tell is left out, so every field of `system`, `process` and `tuners` except `number` is optional. The first request takes about 0.3 seconds longer, because the load is measured over a period of time.
+
+| Field | Type | Description |
+|---|---|---|
+| `vdr` | object | `version` of VDR and of the `plugin`, number of active `timers`, of recordings in progress (`recording`), of `channels` and of `recordings`, the video `encoder` (optional) and the version of `ffmpeg` |
+| `process` | object | VDR's own `load` (percent of all cores), `memory` (bytes) and `uptime` (seconds) |
+| `system` | object | See below |
+| `disk` | object, optional | Space for recordings, `total` and `free` in bytes |
+| `live` | object, optional | The current channel, see below |
+| `tuners` | list | See below |
+| `streams` | list | Running streams with `name`, `recording` (`true` for a recording) and number of `clients` |
+
+Fields of `system`:
+
+| Field | Type | Description |
+|---|---|---|
+| `host`, `os`, `kernel`, `cpu` | string | Names |
+| `load` | number | Load of all cores in percent |
+| `cores` | list of numbers | Load of each core in percent |
+| `average` | list of numbers | Load average of the last 1, 5 and 15 minutes |
+| `temperature` | number | Of the processor, in °C |
+| `memory`, `swap` | object | `total` and `free` in bytes. Caches count as free. |
+| `uptime` | number | Seconds since the computer has been started |
+
+Fields of `live`:
+
+| Field | Type | Description |
+|---|---|---|
+| `channel` | [Channel](#channel) | The channel VDR is currently tuned to |
+| `event` | [Event](#event), optional | Its present programme, without description |
+| `output` | string, optional | Name of the output device. Missing if VDR has none. |
+| `replaying` | boolean | The output device plays a recording instead |
+| `scanning` | boolean | The format is still being detected. Ask again after one or two seconds. |
+| `error` | string, optional | Why the format is unknown: `no_tuner`, `encrypted` or `no_signal` |
+| `video` | object, optional | Missing for radio. `codec`, `width`, `height`, `interlaced`, `hertz` (pictures per second, or half pictures if interlaced), `aspect` (e.g. `16:9`), `hdr` (optional), `bits` per color and `kbps` |
+| `audio` | list, optional | Audio tracks with `codec`, `name`, `channels`, `sampleRate`, `kbps` and `current` (`true` for the one the output device plays) |
+
+To detect the format, the plugin receives the channel for a few seconds, with the lowest priority: it never takes a tuner from live TV, a recording or a stream. The result is kept for a minute and only renewed while somebody asks.
+
+Fields of a tuner:
+
+| Field | Type | Description |
+|---|---|---|
+| `number`, `name`, `type` | | VDR's number of the device, its name and its type, e.g. `DVB-S2` |
+| `lock` | boolean | It receives a signal. The following fields up to `sourceName` need this. |
+| `strength`, `quality` | number | In percent |
+| `dBm`, `cnr` | number | Signal strength in dBm and signal-to-noise ratio in dB |
+| `source`, `sourceName` | string | E.g. `S19.2E`, and its description from VDR's `sources.conf` |
+| `frequency` | number | In kHz |
+| `receiving` | boolean | Something is using it |
+| `live` | boolean | It is tuned to the current channel, for VDR's live TV |
+| `recordings`, `streams` | list of strings | File names of the timers and names of the channels it is most likely used for. VDR doesn't tell exactly if several tuners receive the same transponder. |
 
 ## Channels
 
