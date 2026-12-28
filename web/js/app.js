@@ -6,6 +6,7 @@ import * as store from './store.js';
 import { alertDialog, h, icon, isNarrow, parents } from './ui.js';
 import * as player from './views/player.js';
 import { channelScreen, eventScreen, nowScreen, repeatsScreen } from './views/now.js';
+import { guideScreen } from './views/guide.js';
 import { channelsScreen } from './views/channels.js';
 import { recordingScreen, recordingsScreen } from './views/recordings.js';
 import { remoteScreen } from './views/remote.js';
@@ -19,6 +20,7 @@ const routes = [
   [/^now\/([^/]+)$/, channelScreen],
   [/^now\/([^/]+)\/(\d+)$/, eventScreen],
   [/^now\/([^/]+)\/(\d+)\/repeats$/, repeatsScreen],
+  [/^guide$/, guideScreen],
   [/^channels$/, channelsScreen],
   [/^timers$/, timersScreen],
   [/^recordings$/, recordingsScreen],
@@ -35,7 +37,7 @@ const positions = new Map();
 
 /** Notes where a sub-screen was opened from, unless this is the way back. */
 function remember(from, to) {
-  if (from === to || !from.startsWith('now') || !to.startsWith('now/')) return;
+  if (from === to || !/^(now|guide)/.test(from) || !to.startsWith('now/')) return;
   for (let path = from; path; path = parents.get(path)) if (path === to) return;
   parents.set(to, from);
 }
@@ -65,8 +67,10 @@ function show() {
 
 /** Narrow windows have a tab "More" instead of those that don't fit there. */
 function markTab() {
-  let tab = screen.path.split('/')[0];
-  if (isNarrow.matches && ['channels', 'teletext', 'status'].includes(tab)) tab = 'settings';
+  let path = screen.path;
+  while (parents.has(path)) path = parents.get(path);
+  let tab = path.split('/')[0];
+  if (isNarrow.matches && ['guide', 'channels', 'teletext', 'status'].includes(tab)) tab = 'settings';
   for (const link of document.querySelectorAll('nav a')) {
     if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -87,7 +91,7 @@ async function main() {
   document.body.replaceChildren(
     h('nav', { 'aria-label': 'VDR Pilot' },
       h('div', { class: 'brand', 'aria-hidden': 'true' }, h('img', { src: 'icons/icon.svg', alt: '', width: 40, height: 40 }), 'VDR Pilot'),
-      tab('now', t('Jetzt'), 'tv'), tab('channels', t('Kanäle'), 'list', 'only-wide'), tab('timers', t('Timer'), 'timer'),
+      tab('now', t('Jetzt'), 'tv'), tab('guide', t('Programmheft'), 'guide', 'only-wide'), tab('channels', t('Kanäle'), 'list', 'only-wide'), tab('timers', t('Timer'), 'timer'),
       tab('recordings', t('Aufnahmen'), 'film'), tab('remote', t('Remote'), 'remote'),
       tab('teletext', t('Teletext'), 'teletext', 'only-wide'),
       tab('status', t('Status'), 'gauge', 'only-wide'),

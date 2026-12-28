@@ -21,6 +21,7 @@ function overview() {
   const update = () => render(element,
     header({ title: [h('span', { class: 'only-narrow' }, t('Mehr')), h('span', { class: 'only-wide' }, t('Einstellungen'))], large: true }),
     h('section', { class: 'group only-narrow' }, h('div', { class: 'rows' },
+      link(t('Programmheft'), 'guide', 'guide', t('Alle Sender auf einer Zeitachse')),
       link(t('Kanäle'), 'list', 'channels', t('Sortieren und bearbeiten')),
       link(t('Teletext'), 'teletext', 'teletext', t('Nachrichten, Wetter und mehr')),
       link(t('Status'), 'gauge', 'status', t('Tuner, Signal und Auslastung')))),

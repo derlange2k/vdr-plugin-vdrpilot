@@ -257,6 +257,9 @@ export function resetGuideTimeIfPassed() {
 export const guideEvent = (channel) => (state.guideTime ? state.guideTimeEvents : state.presentEvents).get(channel.id);
 export const presentEvent = (channel) => state.presentEvents.get(channel.id);
 
+/** The programme of a channel for the guide with all channels. Fails without a message on the screen. */
+export const schedule = (channel, signal) => run(() => vdr.schedule(channel.id, signal));
+
 export async function upcomingEvents(channel) {
   try {
     const events = await run(() => vdr.schedule(channel.id));
@@ -394,10 +397,19 @@ export async function loadTimers() {
   }
 }
 
-/** The timer that records this programme, allowing for a minute at both ends. */
-export const timerFor = (event, channel) => state.timers.find((timer) =>
-  timer.channel === channel.id && timer.start && timer.stop
-  && timer.start <= event.start.getTime() + 60000 && timer.stop >= event.end.getTime() - 60000);
+/**
+ * The timer that records this programme, allowing for a minute at both ends. Short programmes that are
+ * only within the margins before or after the intended one don't count.
+ */
+export function timerFor(event, channel) {
+  const start = event.start.getTime(), end = event.end.getTime();
+  // Other devices may have other settings, mostly the defaults.
+  const before = Math.max(settings.marginBefore, defaults.marginBefore) * 60000, after = Math.max(settings.marginAfter, defaults.marginAfter) * 60000;
+  return state.timers.find((timer) => timer.channel === channel.id && timer.start && timer.stop
+    && timer.start <= start + 60000 && timer.stop >= end - 60000
+    // A timer without margins consists almost only of the programme itself.
+    && ((end - start) * 5 > (timer.stop - timer.start) * 4 || (end > +timer.start + before + 60000 && start < timer.stop - after - 60000)));
+}
 
 export async function createTimer(event, channel) {
   const start = new Date(event.start.getTime() - settings.marginBefore * 60000);

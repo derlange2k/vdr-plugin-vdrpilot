@@ -192,3 +192,14 @@ VDR Plugin 'vdrpilot' Revision History
 - "Status" numbers the tuners consecutively. Before, devices without a tuner, such as the
   one of dummydevice, were counted as well.
 - The web app shows "Channels" after "Now" in the sidebar.
+
+2026-12-28: Version 0.25.0
+
+- New section "Programme guide" in the web app: the programmes of all channels on
+  a timeline for seven days. It is below "Now" in the sidebar and the first entry of
+  "More" in narrow windows.
+- The details of a programme are tidied up: times and duration in one card, the
+  description in paragraphs, cast and further information in cards of their own.
+- The remote control has its keys in titled blocks in wide windows.
+- Short programmes within the margin after a timer are no longer marked as recorded.
+- "Status" shows the resolution only once.

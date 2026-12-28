@@ -54,7 +54,7 @@ export function remoteScreen() {
   // Narrow windows show one section at a time, wide ones all of them (see app.css).
   const picker = h('div', { class: 'picker', role: 'tablist' }, Object.entries(pages).map(([name, title]) =>
     h('button', { type: 'button', role: 'tab', 'data-page': name, onclick: () => store.set('remotePage', name) }, t(title))));
-  const groups = Object.keys(pages).map((name) => h('section', { 'data-page': name, 'aria-label': t(pages[name]) }, sections[name]()));
+  const groups = Object.keys(pages).map((name) => h('section', { 'data-page': name, 'aria-label': t(pages[name]) }, h('h2', null, t(pages[name])), sections[name]()));
 
   async function switchOff() {
     if (await confirmDialog(t('VDR ausschalten?'), t('Der VDR fährt herunter, sofern keine Aufnahme läuft.'), t('Ausschalten'))) store.press('Power');

@@ -5,12 +5,13 @@ import * as i18n from '../i18n.js';
 import { t } from '../i18n.js';
 import * as store from '../store.js';
 import { state } from '../store.js';
+import { parseDescription } from '../description.js';
 import { button, chip, confirmDialog, contextMenu, h, header, icon, iconButton, parents, placeholder, progress, render, sheet, showMenu, spinner } from '../ui.js';
 import { watch } from './player.js';
 import { openTeletext } from './teletext.js';
 
-const channelAddress = (channel) => `#/now/${encodeURIComponent(channel.id)}`;
-const eventAddress = (event, channel) => `${channelAddress(channel)}/${event.id}`;
+export const channelAddress = (channel) => `#/now/${encodeURIComponent(channel.id)}`;
+export const eventAddress = (event, channel) => `${channelAddress(channel)}/${event.id}`;
 const dayName = (date) => (i18n.isSameDay(date, new Date()) ? t('Heute') : t('Morgen'));
 const isRunning = (event, now) => event.start <= now && now < event.end;
 
@@ -32,7 +33,7 @@ export const noResults = (search) => placeholder('search', t('Keine Ergebnisse f
 const pendingTimers = new Set();
 
 /** Creates the programme's timer or, after asking, deletes the existing one. */
-async function toggleTimer(event, channel) {
+export async function toggleTimer(event, channel) {
   const timer = store.timerFor(event, channel);
   if (timer) {
     const message = timer.isRecording ? t('Die Aufnahme läuft bereits.') : undefined;
@@ -87,7 +88,7 @@ let found = { key: undefined, result: undefined };
 /** A single letter is part of nearly every programme. */
 const MINIMUM_SEARCH = 2;
 
-const groupNames = () => [...new Set(state.channels.map((channel) => channel.group).filter(Boolean))];
+export const groupNames = () => [...new Set(state.channels.map((channel) => channel.group).filter(Boolean))];
 
 function chooseGroup(event) {
   const names = groupNames();
@@ -323,6 +324,7 @@ function channelLoader(channelID, update) {
 }
 
 export function channelScreen(channelID) {
+  const opener = parents.get(`now/${encodeURIComponent(channelID)}`) ?? 'now';
   const element = h('div', { class: 'screen' });
   const loader = channelLoader(channelID, () => update());
 
@@ -338,7 +340,7 @@ export function channelScreen(channelID) {
     else content = placeholder('calendar', t('Keine Programminformation'), t('Für %@ liegen keine EPG-Daten vor.', channel.name));
 
     render(element,
-      header({ back: '#/now', actions: channel && [
+      header({ back: `#/${opener}`, actions: channel && [
         iconButton(t('Aktualisieren'), 'refresh', loader.load, isLoading ? 'busy' : '', { 'data-key': 'refresh' }), switchButton(channel)] }),
       channel && h('div', { class: 'channel-head' },
         h('div', null, h('h1', null, channel.name),
@@ -407,13 +409,10 @@ export function eventScreen(channelID, eventID) {
       header({ back, actions: [timerButton(event, channel), repeatsLink(event, channel), switchButton(channel)] }),
       detailHead(event.title, `${channel.number}  ${channel.name}`, event.shortText),
       h('div', { class: 'card facts' },
-        h('div', { class: 'chips' },
-          chip(i18n.shortDay(event.start), 'calendar'),
-          chip(`${i18n.time(event.start)} – ${i18n.time(event.end)}`, 'clock'),
-          chip(i18n.duration(event.duration), 'hourglass'),
-          running && chip(t('Läuft'), 'live', 'tinted')),
-        running && progress(event, now)),
-      description(event.description),
+        h('div', null, fact(days([event])[0][0], `${i18n.time(event.start)} – ${i18n.time(event.end)}`), fact(t('Dauer'), i18n.duration(event.duration))),
+        running && [progress(event, now), h('div', { class: 'state' }, h('span', { class: 'tint' }, icon('live'), t('Läuft')),
+          h('span', null, t('noch %@', i18n.duration(Math.max((event.end - now) / 1000, 60)))))]),
+      description(event.description, event.shortText),
       h('div', { class: 'bottom-action' }, button(running ? t('Live ansehen') : t('%@ live ansehen', channel.name),
         { symbol: 'play', className: 'prominent', onclick: () => watch({ channel }), 'data-key': 'watch' })));
   }
@@ -467,4 +466,16 @@ export function repeatsScreen(channelID, eventID) {
 export const detailHead = (title, subtitle, shortText) => h('div', { class: 'detail-head' },
   h('h1', null, title), subtitle && h('p', null, subtitle), shortText && shortText !== title && h('p', { class: 'secondary' }, shortText));
 
-export const description = (text) => text && h('div', { class: 'card description' }, h('h2', null, icon('text'), t('Beschreibung')), h('p', null, text));
+const fact = (title, value) => h('div', null, h('span', null, title), h('strong', null, value));
+
+/** The text in paragraphs, the cast and further details in cards of their own. */
+export function description(text, known) {
+  if (!text) return undefined;
+  const { paragraphs, cast, details } = parseDescription(text, known);
+  const card = (symbol, title, ...content) => h('div', { class: 'card description' }, h('h2', null, icon(symbol), title), content);
+  return [
+    paragraphs.length > 0 && card('text', t('Beschreibung'), paragraphs.map((paragraph) => h('p', null, paragraph))),
+    cast.length > 0 && card('people', t('Besetzung'), h('ul', { class: 'cast' }, cast.map(({ name, role }) => h('li', null, h('strong', null, name), role && h('span', null, role))))),
+    details.length > 0 && card('info', t('Weitere Angaben'), h('dl', { class: 'details' }, details.map(({ label, value }) => h('div', null, h('dt', null, label), h('dd', null, value))))),
+  ];
+}

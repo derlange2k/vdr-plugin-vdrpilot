@@ -112,6 +112,9 @@ directory, which is /usr/share/vdr/plugins/vdrpilot/web on Debian/Ubuntu. The sy
 tells at VDR's start whether they were found. Use --web=DIR to deliver your own version
 in another directory, or --web=off for none.
 
+The section "Programme guide" shows the programmes of all channels on a
+timeline for seven days.
+
 Teletext has a section of its own and is also available in the player and in a channel's
 programme. Digits enter a page number there, left and right turn the pages.
 
