@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.25.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.25.1** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)

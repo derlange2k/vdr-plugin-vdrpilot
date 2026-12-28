@@ -151,18 +151,21 @@ nav a[aria-current] { color: var(--accent); background: var(--fill); }
 .tile-head .tint .icon { color: inherit; }
 .number { font-size: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
 /* "Jetzt": head, programme and actions, each on its own */
-.tiles.now .tile { padding: 12px 12px 4px; contain-intrinsic-size: auto 172px; }
-.tiles.described .tile { contain-intrinsic-size: auto 284px; }
+.tiles.now .tile { padding: 12px 12px 4px; contain-intrinsic-size: auto 180px; }
+.tiles.described .tile { contain-intrinsic-size: auto 300px; }
 @media (min-width: 700px) { .tiles.now { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); } }
 .now .tile-head { padding-bottom: 8px; border-bottom: 1px solid var(--fill); }
 .now .times { margin: 8px 0; }
 .tile-event { display: block; }
-/* All lines have the same height, so that none is cut in the middle. */
-.tile-text { height: 54px; overflow: hidden; font-size: 12.5px; line-height: 18px; }
-.described .tile-text { height: 144px; }
+/* All lines have the same height, so that none is cut in the middle: 3 or 8 lines and the
+   gaps below title and subtitle. A missing gap is made up for below the text. */
+.tile-text { height: 62px; border-bottom: 8px solid transparent; overflow: hidden; font-size: 12.5px; line-height: 18px; }
+.tile-text.titled { border-bottom: 0; }
+.described .tile-text { height: 160px; }
 .tile-text > * { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.tile-text > * + * { margin-top: 8px; }
 .tile-text strong { font-size: 15px; font-weight: 600; }
-.tile-text p { margin: 0; color: var(--secondary); -webkit-line-clamp: 8; }
+.tile-text p { margin-bottom: 0; color: var(--secondary); -webkit-line-clamp: 8; }
 .tile-text .missing { margin: 0; font-size: 15px; color: var(--tertiary); }
 .more { display: block; height: 18px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--accent); }
 .tile-actions { display: flex; margin: 2px -6px 0; }

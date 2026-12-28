@@ -233,6 +233,7 @@ function tile(channel, now, showsDescription) {
   const isCurrent = channel.id === state.currentChannel?.id;
   const excerpt = event?.description?.replace(/\s+/g, ' ');
   const unavailable = (label, symbol) => iconButton(label, symbol, undefined, '', { disabled: true });
+  const subtitle = event?.shortText !== event?.title && event?.shortText;
   const element = h('div', { class: 'tile highlighted' },
     h('a', { class: 'tile-head', href: channelAddress(channel), 'data-key': channel.id, draggable: 'false' },
       h('span', { class: 'number' }, channel.number), h('strong', null, channel.name),
@@ -244,9 +245,9 @@ function tile(channel, now, showsDescription) {
         event.start <= now ? progress(event, now) : '–',
         h('span', null, i18n.time(event.end)),
       ]),
-      h('div', { class: 'tile-text' }, event ? [
+      h('div', { class: `tile-text${subtitle ? ' titled' : ''}` }, event ? [
         h('strong', null, event.title),
-        event.shortText && event.shortText !== event.title && h('span', null, event.shortText),
+        subtitle && h('span', null, subtitle),
         excerpt && h('p', null, excerpt),
       ] : h('span', { class: 'missing' }, t('Keine Programminformation'))),
       showsDescription && h('span', { class: 'more', 'aria-hidden': 'true' }, excerpt && t('mehr …'))),

@@ -203,3 +203,7 @@ VDR Plugin 'vdrpilot' Revision History
 - The remote control has its keys in titled blocks in wide windows.
 - Short programmes within the margin after a timer are no longer marked as recorded.
 - "Status" shows the resolution only once.
+
+2026-12-28: Version 0.25.1
+
+- "Now" in the web app has some space above and below the subtitle of a programme.
