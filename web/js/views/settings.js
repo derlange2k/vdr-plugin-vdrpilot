@@ -1,30 +1,34 @@
-// Tab "Einstellungen": overview with five sub-screens.
+// Tab "Einstellungen": overview with four sub-screens.
 
 import { t } from '../i18n.js';
 import * as store from '../store.js';
 import { settings, state } from '../store.js';
-import { statusScreen } from './status.js';
 import { button, h, header, icon, render, spinner } from '../ui.js';
 
 const accents = { blue: 'Blau', teal: 'Türkis', green: 'Grün', orange: 'Orange', red: 'Rot', pink: 'Pink', purple: 'Violett', indigo: 'Indigo' };
 
-export const settingsScreen = (page) => ({ server: serverScreen, status: statusScreen, appearance, remote, timers }[page] ?? overview)();
+export const settingsScreen = (page) => ({ server: serverScreen, appearance, remote, timers }[page] ?? overview)();
 
 const screen = (title, ...content) => h('div', { class: 'screen narrow' }, header({ title, back: '#/settings' }), content);
 const group = (title, rows, footer) => h('section', { class: 'group' }, title && h('h2', null, title), h('div', { class: 'rows' }, rows), footer && h('p', { class: 'footer' }, footer));
 const row = (title, control) => h('label', { class: 'form-row' }, h('span', null, title), control);
 const toggle = (title, checked, onchange) => row(title, h('input', { type: 'checkbox', role: 'switch', checked, onchange: (event) => onchange(event.target.checked) }));
 
+/** In narrow windows this is the tab "More", with the screens that have no tab there. */
 function overview() {
   const element = h('div', { class: 'screen narrow' });
-  const link = (title, symbol, page, value) => h('a', { class: 'form-row link', href: `#/settings/${page}`, 'data-key': page }, icon(symbol), h('span', null, title), value && h('em', null, value), icon('right'));
-  const update = () => render(element, header({ title: t('Einstellungen'), large: true }), group(undefined, [
-    link(t('VDR Server'), 'server', 'server', { connected: t('Verbunden'), failed: t('Keine Verbindung') }[state.connection]),
-    link(t('Status'), 'gauge', 'status'),
-    link(t('Darstellung'), 'palette', 'appearance', t(accents[settings.accent])),
-    link(t('Fernbedienung'), 'remote', 'remote'),
-    link(t('Timer'), 'timer', 'timers'),
-  ]));
+  const link = (title, symbol, path, detail) => h('a', { class: 'form-row link large', href: `#/${path}`, 'data-key': path }, icon(symbol), h('span', null, title, h('small', null, detail)), icon('right'));
+  const update = () => render(element,
+    header({ title: [h('span', { class: 'only-narrow' }, t('Mehr')), h('span', { class: 'only-wide' }, t('Einstellungen'))], large: true }),
+    h('section', { class: 'group only-narrow' }, h('div', { class: 'rows' },
+      link(t('Kanäle'), 'list', 'channels', t('Sortieren und bearbeiten')),
+      link(t('Teletext'), 'teletext', 'teletext', t('Nachrichten, Wetter und mehr')),
+      link(t('Status'), 'gauge', 'status', t('Tuner, Signal und Auslastung')))),
+    h('section', { class: 'group' }, h('h2', { class: 'only-narrow' }, t('Einstellungen')), h('div', { class: 'rows' },
+      link(t('VDR Server'), 'server', 'settings/server', { connected: t('Verbunden'), failed: t('Keine Verbindung') }[state.connection] ?? t('Verbinde …')),
+      link(t('Darstellung'), 'palette', 'settings/appearance', t('Akzentfarbe und Vorschau')),
+      link(t('Fernbedienung'), 'picture', 'settings/remote', t('Aktualisierung und Bildqualität')),
+      link(t('Timer'), 'timer', 'settings/timers', t('Vorlauf und Nachlauf')))));
   return { element, update };
 }
 

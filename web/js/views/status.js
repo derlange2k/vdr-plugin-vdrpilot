@@ -18,8 +18,7 @@ function uptime(seconds) {
   const days = Math.floor(seconds / 86400);
   if (!days) return i18n.duration(seconds);
   const hours = Math.floor((seconds % 86400) / 3600);
-  const unit = (value, name) => new Intl.NumberFormat(i18n.locale, { style: 'unit', unit: name, unitDisplay: 'long' }).format(value);
-  return [unit(days, 'day'), hours > 0 && unit(hours, 'hour')].filter(Boolean).join(', ');
+  return [i18n.withUnit(days, 'day', 'long'), hours > 0 && i18n.withUnit(hours, 'hour', 'long')].filter(Boolean).join(', ');
 }
 
 const lastPart = (title) => title.split('~').at(-1).replace(/^[%@]+/, '');
@@ -54,7 +53,7 @@ export function statusScreen() {
   document.addEventListener('visibilitychange', onVisible);
   load();
   return {
-    element: h('div', { class: 'screen' }, header({ title: t('Status'), back: '#/settings' }), content),
+    element: h('div', { class: 'screen' }, header({ title: t('Status'), isInMore: true, large: true }), content),
     destroy() {
       isGone = true;
       clearTimeout(timer);
@@ -157,7 +156,7 @@ function server({ system, disk }, history) {
       system.cores.map((load, index) => h('div', { title: `${t('Kern %@', index + 1)}: ${percent(load)}` }, h('div', { style: `height:${Math.max(load, 2)}%` })))),
     system.cores && h('p', { class: 'caption' }, t('Auslastung je Kern')),
     facts([
-      [t('Temperatur'), system.temperature !== undefined ? number(system.temperature, 0, { style: 'unit', unit: 'celsius' }) : undefined],
+      [t('Temperatur'), system.temperature !== undefined ? `${number(system.temperature)} °C` : undefined],
       [t('Mittlere Last'), system.average?.map((value) => number(value, 2, { minimumFractionDigits: 2 })).join(' · ')],
       [t('Auslagerung'), system.swap && t('%@ von %@', memory(system.swap.total - system.swap.free), memory(system.swap.total))],
       [t('Läuft seit'), system.uptime && uptime(system.uptime)],

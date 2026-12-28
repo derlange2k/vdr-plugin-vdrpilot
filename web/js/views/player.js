@@ -89,7 +89,7 @@ async function start(next, from = 0) {
     if (mine.signal.aborted) return;
     if (isSafari) {
       video.src = address;
-      if (from > 0) video.addEventListener('loadedmetadata', () => { video.currentTime = from; }, { once: true, signal: mine.signal });
+      if (from > 0) video.addEventListener('loadedmetadata', () => { if (!mine.signal.aborted) video.currentTime = from; }, { once: true });
     } else {
       const Hls = await loadLibrary();
       if (mine.signal.aborted) return;

@@ -592,7 +592,7 @@ HttpServer::Response HttpServer::HandleFile(const Request &Request, const std::v
      r.revalidate = true;
      r.header = std::string("ETag: ") + tag + "\r\n"
                 "X-Content-Type-Options: nosniff\r\n"
-                "Referrer-Policy: no-referrer\r\n"
+                "Referrer-Policy: same-origin\r\n" // with "no-referrer" some browsers send "Origin: null"
                 "Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
                 "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
                 "form-action 'none'; frame-ancestors 'none'\r\n";

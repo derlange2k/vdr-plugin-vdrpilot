@@ -1,5 +1,6 @@
 // Building blocks shared by all screens.
 
+import { prepareDialog } from './compat.js';
 import { t } from './i18n.js';
 
 /** Creates an element. Texts are always inserted as text, never as HTML. */
@@ -152,6 +153,7 @@ function open(dialog, onclose) {
     dialog.remove();
     onclose?.();
   });
+  prepareDialog(dialog);
   dialog.showModal();
 }
 
@@ -259,9 +261,14 @@ export function morph(element, next) {
 /** Address of the screen that each sub-screen was opened from. */
 export const parents = new Map();
 
-/** Title bar of a screen, with a link back in sub-screens. */
-export function header({ title, subtitle, back, actions = [], large = false }) {
+/** Same width as for .only-narrow and .only-wide in app.css. */
+export const isNarrow = matchMedia('(max-width: 899.98px)');
+
+/** Title bar of a screen, with a link back in sub-screens. With `isInMore` only where the screen
+ * has no tab of its own but is reached by "More". */
+export function header({ title, subtitle, back, isInMore, actions = [], large = false }) {
   return h('header', { class: `bar${large ? ' large' : ''}` },
+    isInMore && h('a', { class: 'round only-narrow', href: '#/settings', title: t('Zurück'), 'aria-label': t('Zurück') }, icon('left')),
     back && h('a', { class: 'round', href: back, title: t('Zurück'), 'aria-label': t('Zurück') }, icon('left')),
     h('div', { class: 'titles' }, title && h('h1', null, title), subtitle && h('p', null, subtitle)),
     h('div', { class: 'bar-actions' }, actions));

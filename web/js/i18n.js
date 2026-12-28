@@ -82,19 +82,29 @@ export function weekdays() {
 /** `style`: "short" or "long". The first of January 2024 was a Monday. */
 export const weekday = (bit, style = 'short') => format(new Date(2024, 0, 1 + bit), { weekday: style });
 
+const units = { gigabyte: 'GB', terabyte: 'TB', day: 'd', hour: 'h', minute: 'min' };
+
+/** `style`: "short" or "long". */
+export function withUnit(value, unit, style = 'short', digits = 0) {
+  try {
+    return new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: style, maximumFractionDigits: digits }).format(value);
+  } catch {
+    // Safari 14.0 doesn't know units.
+    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)} ${units[unit]}`;
+  }
+}
+
 /** In TB, small amounts in GB, with 1000 as on the box of a disk. */
 export function bytes(value) {
   const isSmall = value < 1e11;
-  return new Intl.NumberFormat(locale, { style: 'unit', unit: isSmall ? 'gigabyte' : 'terabyte', maximumFractionDigits: isSmall ? 0 : 2 })
-    .format(value / (isSmall ? 1e9 : 1e12));
+  return isSmall ? withUnit(value / 1e9, 'gigabyte') : withUnit(value / 1e12, 'terabyte', 'short', 2);
 }
 
 export function duration(seconds) {
   const minutes = Math.round(seconds / 60);
-  const unit = (value, name) => new Intl.NumberFormat(locale, { style: 'unit', unit: name, unitDisplay: 'short' }).format(value);
   const parts = [];
-  if (minutes >= 60) parts.push(unit(Math.floor(minutes / 60), 'hour'));
-  if (minutes % 60 || !parts.length) parts.push(unit(minutes % 60, 'minute'));
+  if (minutes >= 60) parts.push(withUnit(Math.floor(minutes / 60), 'hour'));
+  if (minutes % 60 || !parts.length) parts.push(withUnit(minutes % 60, 'minute'));
   return parts.join(' ');
 }
 

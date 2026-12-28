@@ -1,14 +1,16 @@
 // Start of the app: tabs, screens and their addresses (#/now, #/recordings/12 …).
 
+import './compat.js';
 import { loadTexts, t } from './i18n.js';
 import * as store from './store.js';
-import { alertDialog, h, icon, parents } from './ui.js';
+import { alertDialog, h, icon, isNarrow, parents } from './ui.js';
 import * as player from './views/player.js';
 import { channelScreen, eventScreen, nowScreen, repeatsScreen } from './views/now.js';
 import { channelsScreen } from './views/channels.js';
 import { recordingScreen, recordingsScreen } from './views/recordings.js';
 import { remoteScreen } from './views/remote.js';
 import { settingsScreen } from './views/settings.js';
+import { statusScreen } from './views/status.js';
 import { teletextScreen } from './views/teletext-channels.js';
 import { timersScreen } from './views/timers.js';
 
@@ -23,7 +25,8 @@ const routes = [
   [/^recordings\/(\d+)$/, recordingScreen],
   [/^teletext(?:\/([^/]+))?$/, teletextScreen],
   [/^remote$/, remoteScreen],
-  [/^settings(?:\/(server|status|appearance|remote|timers))?$/, settingsScreen],
+  [/^status$/, statusScreen],
+  [/^settings(?:\/(server|appearance|remote|timers))?$/, settingsScreen],
 ];
 
 let screen;
@@ -47,11 +50,6 @@ function show() {
     if (screen.path !== path) for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   }
   const [match, create] = routes.map(([pattern, view]) => [path.match(pattern), view]).find(([found]) => found) ?? [[], nowScreen];
-  const tab = path.split('/')[0];
-  for (const link of document.querySelectorAll('nav a')) {
-    if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  }
   let parameters;
   try {
     parameters = match.slice(1).map((value) => value && decodeURIComponent(value));
@@ -59,9 +57,20 @@ function show() {
     return location.replace('#/now');
   }
   screen = { path, ...create(...parameters) };
+  markTab();
   document.querySelector('main').replaceChildren(screen.element);
   screen.update?.();
   scrollTo(0, positions.get(path) ?? 0);
+}
+
+/** Narrow windows have a tab "More" instead of those that don't fit there. */
+function markTab() {
+  let tab = screen.path.split('/')[0];
+  if (isNarrow.matches && ['channels', 'teletext', 'status'].includes(tab)) tab = 'settings';
+  for (const link of document.querySelectorAll('nav a')) {
+    if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
 }
 
 function applyAccent() {
@@ -74,17 +83,19 @@ async function main() {
   store.player.isActive = player.isActive;
   applyAccent();
 
-  const tab = (name, title, symbol) => h('a', { href: `#/${name}`, 'data-tab': name }, icon(symbol), h('span', null, title));
+  const tab = (name, title, symbol, className) => h('a', { href: `#/${name}`, 'data-tab': name, class: className }, icon(symbol), h('span', null, title));
   document.body.replaceChildren(
     h('nav', { 'aria-label': 'VDR Pilot' },
       h('div', { class: 'brand', 'aria-hidden': 'true' }, h('img', { src: 'icons/icon.svg', alt: '', width: 40, height: 40 }), 'VDR Pilot'),
-      tab('now', t('Jetzt'), 'tv'), tab('channels', t('Kanäle'), 'list'),
-      tab('timers', t('Timer'), 'timer'), tab('recordings', t('Aufnahmen'), 'film'),
-      tab('teletext', t('Teletext'), 'teletext'),
-      tab('remote', t('Remote'), 'remote'), tab('settings', t('Einstellungen'), 'gear')),
+      tab('now', t('Jetzt'), 'tv'), tab('timers', t('Timer'), 'timer'),
+      tab('recordings', t('Aufnahmen'), 'film'), tab('remote', t('Remote'), 'remote'),
+      tab('channels', t('Kanäle'), 'list', 'only-wide'), tab('teletext', t('Teletext'), 'teletext', 'only-wide'),
+      tab('status', t('Status'), 'gauge', 'only-wide'),
+      tab('settings', t('Einstellungen'), 'gear', 'only-wide'), tab('settings', t('Mehr'), 'more', 'only-narrow')),
     h('main'));
 
   addEventListener('hashchange', show);
+  isNarrow.addEventListener('change', markTab);
   store.observe(() => {
     applyAccent();
     screen?.update?.();

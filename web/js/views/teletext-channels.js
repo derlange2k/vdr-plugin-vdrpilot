@@ -20,7 +20,7 @@ export function teletextScreen(channelID) {
     oninput: () => { search = field.value.trim(); update(); },
   });
   const element = h('div', { class: `screen wide teletext-screen${channelID ? ' chosen' : ''}` },
-    h('div', { class: 'teletext-channels' }, header({ title: t('Teletext'), large: true }), h('label', { class: 'search' }, icon('search'), field), list), pane);
+    h('div', { class: 'teletext-channels' }, header({ title: t('Teletext'), isInMore: true, large: true }), h('label', { class: 'search' }, icon('search'), field), list), pane);
   let view, wasConnected = false, isRestored = false;
 
   function entry(channel) {

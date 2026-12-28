@@ -101,7 +101,7 @@ function previewLoader(coloursChanged) {
       view = clipView(data, container);
       // The clip is always 16:9, with bars if the picture isn't. Hide them like those of the picture.
       const ratio = image.naturalWidth / image.naturalHeight / (16 / 9);
-      view.video.style.scale = Math.max(ratio, 1 / ratio);
+      view.video.style.transform = `scale(${Math.max(ratio, 1 / ratio)})`;
     }
     function hide() {
       abort?.abort();

@@ -82,16 +82,24 @@ function failure(reply) {
 
 async function load(path, { query, method = 'GET', timeout = 35, signal, body } = {}) {
   const url = query ? `${path}?${queryText(query)}` : path;
-  const signals = [AbortSignal.timeout(timeout * 1000)];
-  if (signal) signals.push(signal);
+  // Not with AbortSignal.any(), Safari doesn't have it before version 17.4.
+  const request = new AbortController();
+  const abort = () => request.abort();
+  let isTimeout = false;
+  const timer = setTimeout(() => { isTimeout = true; abort(); }, timeout * 1000);
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort);
   let reply;
   try {
-    reply = await fetch(url, { method, body, signal: AbortSignal.any(signals), cache: 'no-store' });
+    reply = await fetch(url, { method, body, signal: request.signal, cache: 'no-store' });
     if (reply.ok) return { headers: reply.headers, data: await reply.blob() };
   } catch (error) {
-    if (error.name === 'TimeoutError') throw new VDRError('connection', t('Der VDR antwortet nicht (Zeitüberschreitung).'), 'timeout');
+    if (isTimeout) throw new VDRError('connection', t('Der VDR antwortet nicht (Zeitüberschreitung).'), 'timeout');
     if (error.name === 'AbortError') throw error;
     throw unreachable();
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
   let problem;
   try {

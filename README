@@ -92,8 +92,8 @@ Web app
 The plugin delivers a web app with the same features as the iOS app, for browsers on
 computers, phones and tablets. Just open http://<vdr>:3080/. Nothing else is needed, no
 web server and no files from elsewhere. It is in English, German, Spanish, French and
-Italian, depending on the browser. Browsers without H.264 and AAC, such as some builds
-of Chromium, can't play the streams.
+Italian, depending on the browser. It needs at least Safari 14, Chrome 87 or Firefox 85.
+Browsers without H.264 and AAC, such as some builds of Chromium, can't play the streams.
 
 - The address of the device with the browser must be allowed, see "Access". Without
   vdrpilothosts.conf, it has to be in VDR's svdrphosts.conf.
@@ -352,7 +352,7 @@ alphabets, such as Cyrillic or Greek, aren't supported.
 State of tuners and server
 --------------------------
 
-The settings of both apps have a page "Status": tuners with signal strength and quality,
+Both apps have a page "Status": tuners with signal strength and quality,
 the current channel with resolution, format and audio tracks, and the load of processor,
 memory and disk. To detect the format, the plugin receives the current channel for a few
 seconds with the lowest priority, and only while somebody looks at this page. The values

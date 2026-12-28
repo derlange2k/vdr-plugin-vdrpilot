@@ -53,8 +53,9 @@ export function channelsScreen() {
   function updateHead() {
     const usable = state.channelEntries.length > 0;
     render(head, header({
-      title: t('Kanäle'), large: true, actions: [
-        usable && button(isEditing ? t('Fertig') : t('Bearbeiten'), { 'data-key': 'edit', onclick: () => setEditing(!isEditing) }),
+      title: t('Kanäle'), isInMore: true, large: true, actions: [
+        usable && isEditing && button(t('Fertig'), { 'data-key': 'edit', onclick: () => setEditing(false) }),
+        usable && !isEditing && iconButton(t('Bearbeiten'), 'pencil', () => setEditing(true), '', { 'data-key': 'edit' }),
         usable && !isEditing && iconButton(t('Hinzufügen'), 'plus', (event) => showMenu([
           { title: t('Neuer Kanal'), symbol: 'tv', action: () => editChannel() },
           { title: t('Neuer Trenner'), symbol: 'separator', action: () => editGroup() },

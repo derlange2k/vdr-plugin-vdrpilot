@@ -179,3 +179,10 @@ VDR Plugin 'vdrpilot' Revision History
   channel with resolution, format and audio tracks, and the load of the processor, memory
   and disk. The format is read from the stream, with a very low priority.
 - The web app shows this in the settings under "Status".
+
+2026-12-28: Version 0.24.1
+
+- The web app works in older browsers now, down to Safari 14 (macOS 11). Before, it needed
+  Safari 17.4. Browsers that are still too old show a message instead of an empty page.
+- "Status" is a section of its own in the web app. In narrow windows the tab bar has the
+  sections "Now", "Timers", "Recordings" and "Remote", all others are in "More".
