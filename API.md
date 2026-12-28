@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.24.1** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.24.2** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -187,7 +187,7 @@ curl http://vdr:3080/api/info
  "system":{"host":"vdr","os":"Ubuntu 22.04.5 LTS","kernel":"Linux 5.15.0-130-generic","cpu":"Intel(R) Core(TM) i5-10400 CPU @ 2.90GHz","load":22.4,"cores":[31.0,18.2,24.1,16.3],"average":[1.42,1.18,0.97],"temperature":47.0,"memory":{"total":16000000000,"free":11000000000},"swap":{"total":2000000000,"free":2000000000},"uptime":1987200},
  "disk":{"total":8000000000000,"free":2200000000000},
  "live":{"channel":{"number":1,"id":"S19.2E-1-1019-10301","name":"Das Erste HD","source":"S19.2E"},"event":{"id":4711,"start":1798488000,"duration":900,"title":"Tagesschau"},"video":{"codec":"H.264","width":1280,"height":720,"hertz":50.00,"aspect":"16:9","bits":8,"kbps":11340},"audio":[{"codec":"MPEG Audio","name":"Deutsch","channels":2,"sampleRate":48000,"kbps":256}]},
- "tuners":[{"number":1,"name":"STV090x Multistandard","type":"DVB-S2","lock":true,"receiving":true,"strength":78,"quality":100,"dBm":-48.2,"cnr":14.6,"source":"S19.2E","frequency":11494000,"sourceName":"Astra 1KR/1L/1M/1N/2C","live":true,"recordings":["Tatort"]}],
+ "tuners":[{"number":1,"device":1,"name":"STV090x Multistandard","type":"DVB-S2","lock":true,"receiving":true,"strength":78,"quality":100,"dBm":-48.2,"cnr":14.6,"source":"S19.2E","frequency":11494000,"sourceName":"Astra 1KR/1L/1M/1N/2C","live":true,"recordings":["Tatort"]}],
  "streams":[]}
 ```
 
@@ -234,7 +234,8 @@ Fields of a tuner:
 
 | Field | Type | Description |
 |---|---|---|
-| `number`, `name`, `type` | | VDR's number of the device, its name and its type, e.g. `DVB-S2` |
+| `number`, `name`, `type` | | Consecutive number of the tuner, its name and its type, e.g. `DVB-S2` |
+| `device` | number | (0.24.2) VDR's own number of the device, as in the syslog. It also counts devices without a tuner, e.g. for output |
 | `lock` | boolean | It receives a signal. The following fields up to `sourceName` need this. |
 | `strength`, `quality` | number | In percent |
 | `dBm`, `cnr` | number | Signal strength in dBm and signal-to-noise ratio in dB |

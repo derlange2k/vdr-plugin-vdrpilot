@@ -1178,7 +1178,8 @@ static std::vector<Tuner> Tuners(void)
          continue; // only an output device
       Tuner t;
       t.device = d;
-      t.json.Add("number", d->DeviceNumber() + 1).Add("name", *d->DeviceName()).Add("type", *d->DeviceType());
+      // Counts tuners only, VDR's own number includes output devices such as dummydevice:
+      t.json.Add("number", int(List.size()) + 1).Add("device", d->DeviceNumber() + 1).Add("name", *d->DeviceName()).Add("type", *d->DeviceType());
       const bool Lock = d->HasLock();
       t.json.Flag("lock", Lock).Flag("receiving", d->Receiving());
       if (Lock) {

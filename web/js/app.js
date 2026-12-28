@@ -87,9 +87,9 @@ async function main() {
   document.body.replaceChildren(
     h('nav', { 'aria-label': 'VDR Pilot' },
       h('div', { class: 'brand', 'aria-hidden': 'true' }, h('img', { src: 'icons/icon.svg', alt: '', width: 40, height: 40 }), 'VDR Pilot'),
-      tab('now', t('Jetzt'), 'tv'), tab('timers', t('Timer'), 'timer'),
+      tab('now', t('Jetzt'), 'tv'), tab('channels', t('Kanäle'), 'list', 'only-wide'), tab('timers', t('Timer'), 'timer'),
       tab('recordings', t('Aufnahmen'), 'film'), tab('remote', t('Remote'), 'remote'),
-      tab('channels', t('Kanäle'), 'list', 'only-wide'), tab('teletext', t('Teletext'), 'teletext', 'only-wide'),
+      tab('teletext', t('Teletext'), 'teletext', 'only-wide'),
       tab('status', t('Status'), 'gauge', 'only-wide'),
       tab('settings', t('Einstellungen'), 'gear', 'only-wide'), tab('settings', t('Mehr'), 'more', 'only-narrow')),
     h('main'));

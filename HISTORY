@@ -186,3 +186,9 @@ VDR Plugin 'vdrpilot' Revision History
   Safari 17.4. Browsers that are still too old show a message instead of an empty page.
 - "Status" is a section of its own in the web app. In narrow windows the tab bar has the
   sections "Now", "Timers", "Recordings" and "Remote", all others are in "More".
+
+2026-12-28: Version 0.24.2
+
+- "Status" numbers the tuners consecutively. Before, devices without a tuner, such as the
+  one of dummydevice, were counted as well.
+- The web app shows "Channels" after "Now" in the sidebar.
