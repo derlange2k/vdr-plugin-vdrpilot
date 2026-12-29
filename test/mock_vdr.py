@@ -266,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
         channel = next((c for c in vdr.channels if path[1:2] == [c["id"]]), None)
         number = int(path[1]) if len(path) > 1 and path[1].isdigit() else 0
         if get and path == ["info"]:
-            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.26.1", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.26.2", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
         if get and path == ["system"] and not vdr.old:
             return self.send(vdr.system())
         if get and path == ["channels"]:
@@ -347,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send(self.export(export))
                 vdr.exports = [e for e in vdr.exports if e["recording"] != number]
                 vdr.exports.append({"id": vdr.next_export, "recording": number, "start": recording["start"],
-                                    "title": recording["name"].split("~")[-1], "since": time.time()})
+                                    "title": recording["name"].split("~")[-1], **({"method": "whole"} if args.get("cut") == "0" else {}), "since": time.time()})
                 vdr.next_export += 1
                 return self.send(self.export(vdr.exports[-1]))
             if delete:
@@ -378,7 +378,8 @@ class Handler(BaseHTTPRequestHandler):
             return {**item, "state": "searching", "progress": round((t - 2) / 10, 3)}
         if item["recording"] == 4:
             return {**item, "state": "failed", "error": "export_failed", "message": "can't write /srv/export: No space left on device"}
-        item.update(method="logo", commercials=3, duration=5310, removed=1290)
+        item.update({"commercials": 0, "duration": 6600, "removed": 0} if item.get("method") else
+                    {"method": "logo", "commercials": 3, "duration": 5310, "removed": 1290})
         if t < 42:
             return {**item, "state": "converting", "progress": round((t - 12) / 30, 3), "remaining": int(42 - t)}
         return {**item, "state": "done", "file": f"/srv/export/{item['title'].replace(' ', '.')}.German.720p.HDTV.x264-VDR.mkv", "size": 3412345678}

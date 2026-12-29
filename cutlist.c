@@ -416,6 +416,14 @@ static std::vector<TimeSpan> Remaining(const std::vector<TimeSpan> &Breaks, int6
   return parts;
 }
 
+std::string RecordingTime(int64_t Time)
+{
+  const int64_t tenths = (std::max<int64_t>(0, Time) * 10 + SECOND / 2) / SECOND;
+  char s[32];
+  snprintf(s, sizeof(s), "%d:%02d:%02d.%d", int(tenths / 36000), int(tenths / 600 % 60), int(tenths / 10 % 60), int(tenths % 10));
+  return s;
+}
+
 bool FindCommercials(const std::string &Directory, double FramesPerSecond, const CutRequest &Request, const std::atomic<bool> &Stop,
                      const std::function<void(double Progress)> &Progress, CutList &List, std::string &Error)
 {
@@ -430,6 +438,10 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
         List.method = CutMethod::marks;
      }
   const bool search = !Request.wholeRecording && !Request.ignoreMarks && List.parts.empty();
+  PilotLog(PLOG_INFO, "export: length %s, programme %s to %s, %s", RecordingTime(length).c_str(),
+           Request.programmeBegin >= 0 ? RecordingTime(Request.programmeBegin).c_str() : "?", Request.programmeEnd >= 0 ? RecordingTime(Request.programmeEnd).c_str() : "?",
+           Request.wholeRecording ? "not searching for commercials" : Request.ignoreMarks ? "already cut, so not searching for commercials" :
+           List.parts.empty() ? "no editing marks, searching for commercials" : "using the editing marks");
   if (List.parts.empty())
      List.parts.push_back({ 0, length });
 
@@ -479,6 +491,11 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
 
   if (search) {
      std::vector<TimeSpan> breaks;
+     if (!logo)
+        PilotLog(PLOG_INFO, "export: no logo found");
+     else
+        PilotLog(PLOG_INFO, "export: logo found, visible in %d %% of %d pictures%s", judged > 0 ? int(lrint(100 * visible / judged)) : 0, judged,
+                 visible >= MIN_LOGO_SHARE * judged ? "" : ", which is too little");
      if (logo && visible >= MIN_LOGO_SHARE * judged) {
         for (auto &b : Breaks(WithoutLogo(samples))) {
             if (Stop)
@@ -494,8 +511,10 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
                int64_t t = samples[b.second].time;
                span.end = FindCut(reader, std::max<int64_t>(span.begin, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
                }
-            if (span.Length() > 0)
+            if (span.Length() > 0) {
                breaks.push_back(span);
+               PilotLog(PLOG_INFO, "export: without logo from %s to %s", RecordingTime(span.begin).c_str(), RecordingTime(span.end).c_str());
+               }
             }
         }
      // What comes before and after the programme. The times are only roughly right, so

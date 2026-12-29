@@ -177,9 +177,9 @@ async function exportRecording(recording) {
 const isActive = (item) => ['waiting', 'searching', 'converting'].includes(item?.state);
 
 function exportCard(item) {
-  const title = { waiting: 'Wartet auf den Export …', searching: 'Suche Werbung …', converting: 'Exportiere als MKV …', done: 'Als MKV exportiert', failed: 'Export fehlgeschlagen' }[item.state];
+  const title = { waiting: 'Wartet auf den Export …', searching: item.method === 'whole' ? 'Bereite Export vor …' : 'Suche Werbung …', converting: 'Exportiere als MKV …', done: 'Als MKV exportiert', failed: 'Export fehlgeschlagen' }[item.state];
   const removed = item.removed >= 60 ? i18n.duration(item.removed) : undefined;
-  const cut = { marks: removed && t('Nach Schnittmarken geschnitten, %@ entfernt', removed), logo: removed && t('%@ Werbung entfernt', removed), none: t('Keine Werbung gefunden') }[item.method];
+  const cut = { marks: removed && t('Nach Schnittmarken geschnitten, %@ entfernt', removed), logo: removed && t('%@ Werbung entfernt', removed), none: t('Keine Werbung gefunden'), whole: t('Ganze Aufnahme, ohne Suche nach Werbung') }[item.method];
   const label = isActive(item) ? t('Abbrechen') : t('Ausblenden');
   return h('div', { class: 'card export', 'data-key': 'export' },
     h('div', null, icon(item.state === 'failed' ? 'warning' : item.state === 'done' ? 'check' : 'export'),

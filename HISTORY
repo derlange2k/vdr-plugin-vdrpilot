@@ -216,3 +216,12 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-29: Version 0.26.1
 
 - Fixed compiling on 64-bit Linux.
+
+2026-12-29: Version 0.26.2
+
+- The settings of the web app have an option to export recordings without searching for
+  commercials. Such exports have the method "whole".
+- Fixed exports failing with "can't start the video encoder" if the locale uses a decimal
+  comma.
+- The syslog tells more about exports: commercials, picture and sound, settings of the
+  filters and of x264, progress and result. Errors include the messages of FFmpeg.

@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.26.1** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.26.2** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -620,7 +620,7 @@ Errors: `404 unknown_recording`, `409 changed`
 
 | Parameter | Description |
 |---|---|
-| `cut` | Optional. `0` keeps the whole recording. |
+| `cut` | Optional. `0` keeps the whole recording: commercials aren't searched for, and editing marks don't count. |
 | `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
 
 The reply is an [export](#get-apiexports). If this recording is already being exported or waiting, it is the existing one.
@@ -647,7 +647,7 @@ Errors: `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`
 | `state` | string | `waiting`, `searching` (for commercials), `converting`, `done` or `failed` |
 | `progress` | number | 0 to 1, only while `searching` or `converting`, for each of them separately |
 | `remaining` | number, optional | Estimated seconds until the file is complete, only while `converting` |
-| `method` | string | How the commercials were found, only in the states `converting` and `done`: `marks` (VDR's editing marks), `logo` (the channel's logo) or `none` (nothing was found) |
+| `method` | string | How the commercials were found, only in the states `converting` and `done`: `marks` (VDR's editing marks), `logo` (the channel's logo), `none` (nothing was found) or `whole` (requested with `cut=0`, then in every state; since 0.26.2) |
 | `commercials` | number | Number of breaks that are left out, with `method` |
 | `duration`, `removed` | number | Length of the result and of everything that is left out, in seconds, with `method` |
 | `file`, `size` | string, number | Path on the server and bytes, only if `done` |

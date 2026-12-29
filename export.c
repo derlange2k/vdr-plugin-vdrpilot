@@ -8,8 +8,10 @@
  */
 
 #include "export.h"
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -192,6 +194,38 @@ static std::vector<Track> SelectTracks(const AVFormatContext *Input)
   return tracks;
 }
 
+// --- LogCapture ------------------------------------------------------------
+
+static thread_local std::string *Captured = NULL;
+static thread_local int CapturedLevel = AV_LOG_WARNING;
+
+// Collects the messages of FFmpeg and x264 in this thread, which say more than the error
+// codes. The callback belongs to the whole process, so it is only used after a failure.
+class LogCapture {
+private:
+  static void Callback(void *Context, int Level, const char *Format, va_list Args)
+  {
+    if (!Captured) {
+       av_log_default_callback(Context, Level, Format, Args);
+       return;
+       }
+    if ((Level & 0xFF) > CapturedLevel)
+       return;
+    char s[512];
+    vsnprintf(s, sizeof(s), Format, Args);
+    std::string text = s;
+    while (!text.empty() && isspace((unsigned char)text.back()))
+          text.pop_back();
+    if (!text.empty() && Captured->size() < 1000)
+       *Captured += (Captured->empty() ? "" : ", ") + text;
+  }
+public:
+  std::string text;
+  explicit LogCapture(int Level = AV_LOG_WARNING) { Captured = &text; CapturedLevel = Level; av_log_set_callback(Callback); }
+  ~LogCapture() { av_log_set_callback(av_log_default_callback); Captured = NULL; }
+  std::string Reason(int Error) const { return AvError(Error) + (text.empty() ? "" : " (" + text + ")"); }
+};
+
 // --- MkvWriter -------------------------------------------------------------
 
 class MkvWriter {
@@ -350,6 +384,10 @@ private:
   int64_t partPictures = 0;
   HdrConverter hdr;
   std::string error;
+  std::string description;   // of the filters
+  bool described = false;    // x264's settings are in the log
+  int Start(void);
+  int StartGraph(void);
   bool BuildGraph(const AVFrame *Frame);
   bool Drain(void);
   bool Encode(const AVFrame *Frame);
@@ -368,12 +406,21 @@ public:
 
 bool PictureEncoder::Open(void)
 {
+  int r = Start();
+  if (r < 0) {
+     LogCapture capture(AV_LOG_INFO); // because of the log_level_offset
+     if ((r = Start()) < 0)
+        error = "can't start the video encoder: " + capture.Reason(r);
+     }
+  return r >= 0;
+}
+
+int PictureEncoder::Start(void)
+{
   const AVCodec *codec = avcodec_find_encoder_by_name("libx264");
   encoder.reset(codec ? avcodec_alloc_context3(codec) : NULL);
-  if (!encoder) {
-     error = "this FFmpeg has no libx264";
-     return false;
-     }
+  if (!encoder)
+     return AVERROR_ENCODER_NOT_FOUND;
   const bool hd = format.release >= 720;
   AVCodecContext *c = encoder.get();
   c->log_level_offset = AV_LOG_INFO - AV_LOG_ERROR; // errors only
@@ -399,13 +446,11 @@ bool PictureEncoder::Open(void)
   av_opt_set(c->priv_data, "preset", "slow", 0);
   av_opt_set(c->priv_data, "crf", CRF, 0);
   av_opt_set(c->priv_data, "profile", "high", 0);
-  av_opt_set(c->priv_data, "level", hd ? "4.1" : "3.1", 0);
+  // Without a decimal point, which x264 rejects if the locale uses a comma:
+  av_opt_set(c->priv_data, "level", hd ? "41" : "31", 0);
   if (hd)
      av_opt_set(c->priv_data, "x264-params", format.height > 864 ? "ref=4:bframes=3:me=umh:no-fast-pskip=1:deblock=-3,-3" : "ref=5:bframes=3:me=umh:no-fast-pskip=1:deblock=-3,-3", 0);
-  int r = avcodec_open2(c, codec, NULL);
-  if (r < 0)
-     error = "can't start the video encoder: " + AvError(r);
-  return r >= 0;
+  return avcodec_open2(c, codec, NULL);
 }
 
 void PictureEncoder::BeginPart(int64_t Length)
@@ -413,6 +458,16 @@ void PictureEncoder::BeginPart(int64_t Length)
   graph.reset();
   partStart = next;
   partPictures = av_rescale(Length, format.fps.num, SECOND * format.fps.den);
+}
+
+int PictureEncoder::StartGraph(void)
+{
+  graph.reset(avfilter_graph_alloc());
+  AVFilterInOut *in = NULL, *out = NULL;
+  int r = avfilter_graph_parse2(graph.get(), description.c_str(), &in, &out);
+  avfilter_inout_free(&in);
+  avfilter_inout_free(&out);
+  return r >= 0 ? avfilter_graph_config(graph.get(), NULL) : r;
 }
 
 bool PictureEncoder::BuildGraph(const AVFrame *Frame)
@@ -461,18 +516,16 @@ bool PictureEncoder::BuildGraph(const AVFrame *Frame)
      d += ",pad=" + std::to_string(format.width) + ":" + std::to_string(format.height) + ":" + std::to_string(((format.width - sw) / 2) & ~1) + ":" + std::to_string(((format.height - sh) / 2) & ~1);
   d += ",setsar=1,format=yuv420p,buffersink";
 
-  graph.reset(avfilter_graph_alloc());
-  AVFilterInOut *in = NULL, *out = NULL;
-  int r = avfilter_graph_parse2(graph.get(), d.c_str(), &in, &out);
-  avfilter_inout_free(&in);
-  avfilter_inout_free(&out);
-  if (r >= 0)
-     r = avfilter_graph_config(graph.get(), NULL);
-  if (r < 0) {
-     error = "can't set up video filters: " + AvError(r);
-     PilotLog(PLOG_ERROR, "%s: %s", error.c_str(), d.c_str());
-     graph.reset();
-     return false;
+  PilotLog(PLOG_INFO, "export: filters %s", d.c_str());
+  description = d;
+  if (StartGraph() < 0) {
+     LogCapture capture;
+     int r = StartGraph();
+     if (r < 0) {
+        error = "can't set up video filters: " + capture.Reason(r);
+        graph.reset();
+        return false;
+        }
      }
   for (unsigned i = 0; i < graph->nb_filters; i++) {
       if (!strcmp(graph->filters[i]->filter->name, "buffer"))
@@ -491,6 +544,14 @@ bool PictureEncoder::Encode(const AVFrame *Frame)
         r = avcodec_receive_packet(encoder.get(), packet.get());
         if (r >= 0) {
            packet->duration = 1;
+           if (!described) {
+              described = true;
+              // x264 writes its version and all of its settings into the first picture.
+              const std::string data(reinterpret_cast<const char *>(packet->data), std::min(packet->size, 4096));
+              const size_t begin = data.find("x264 - core");
+              if (begin != std::string::npos)
+                 PilotLog(PLOG_INFO, "export: %s", data.substr(begin, data.find('\0', begin) - begin).c_str());
+              }
            if (!output(packet.get(), encoder->time_base)) {
               error = ""; // the output knows better
               return false;
@@ -679,8 +740,11 @@ std::string Exporter::Json(const Job &Job) const
      if (Job.state == converting && seconds > 20 && Job.progress > 0.002)
         s += ",\"remaining\":" + std::to_string((long long)(seconds / Job.progress * (1 - Job.progress)));
      }
+  const bool whole = Job.request.cut.wholeRecording;
+  if (whole && Job.state < converting)
+     s += ",\"method\":\"whole\"";
   if (Job.state == converting || Job.state == done)
-     s += ",\"method\":\"" + std::string(Methods[int(Job.method)]) + "\",\"commercials\":" + std::to_string(Job.commercials) +
+     s += ",\"method\":\"" + std::string(whole ? "whole" : Methods[int(Job.method)]) + "\",\"commercials\":" + std::to_string(Job.commercials) +
           ",\"duration\":" + std::to_string((long long)(Job.length / SECOND)) + ",\"removed\":" + std::to_string((long long)(Job.removed / SECOND));
   if (Job.state == done)
      s += ",\"file\":" + JsonString(Job.file) + ",\"size\":" + std::to_string((long long)Job.size);
@@ -737,7 +801,7 @@ void Exporter::Run(Job &Job)
      RecordingReader reader(Job.request.directory, Job.request.framesPerSecond);
      reader.Load(error);
      for (const TimeSpan &p : list.parts)
-         PilotLog(PLOG_INFO, "'%s': keeping %.1f s to %.1f s", name.c_str(), double(p.begin) / SECOND, double(p.end) / SECOND);
+         PilotLog(PLOG_INFO, "export: keeping %s to %s", RecordingTime(p.begin).c_str(), RecordingTime(p.end).c_str());
      {
        std::lock_guard<std::mutex> lock(mutex);
        Job.method = list.method;
@@ -849,8 +913,21 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
       }
   if (!writer.Start(Job.request.title))
      return failed("can't write " + partial + ": " + writer.Error());
-  PilotLog(PLOG_INFO, "'%s': %dx%d -> %dx%d, %zu audio track(s), %s", Job.request.title.c_str(), shape.width, shape.height, format.width, format.height, tracks.size(), partial.c_str());
+  for (unsigned i = 0; i < demuxer.Input()->nb_streams; i++) {
+      const AVCodecParameters *p = demuxer.Input()->streams[i]->codecpar;
+      if (p->codec_type == AVMEDIA_TYPE_VIDEO)
+         PilotLog(PLOG_INFO, "export: video %s %dx%d, pixel aspect %d:%d, %s pictures per second, black bars left %s %%, top %s %%, right %s %%, bottom %s %%", avcodec_get_name(p->codec_id),
+                  shape.width, shape.height, shape.sar.num, shape.sar.den, Decimal(Job.request.framesPerSecond, 2).c_str(),
+                  Decimal(100 * List.shape.left, 1).c_str(), Decimal(100 * List.shape.top, 1).c_str(), Decimal(100 * List.shape.right, 1).c_str(), Decimal(100 * List.shape.bottom, 1).c_str());
+      }
+  PilotLog(PLOG_INFO, "export: -> libx264 %dx%d, %d/%d pictures per second, preset slow, CRF " CRF ", High Profile, level %s", format.width, format.height, format.fps.num, format.fps.den, format.release >= 720 ? "4.1" : "3.1");
+  for (auto &t : tracks)
+      PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
+               t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");
+  PilotLog(PLOG_INFO, "export: writing to %s", partial.c_str());
 
+  const time_t started = time(NULL);
+  int logged = 0;     // tenths of the progress
   int64_t before = 0; // length of the parts that have been converted
   PacketPtr packet(av_packet_alloc());
   for (const TimeSpan &part : List.parts) {
@@ -892,8 +969,14 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
                   position = packet->dts;
                if (!ended && !decoder.Decode(stream, packet.get(), picture, 4))
                   break;
+               const double progress = std::min(1.0, double(before + shown - part.begin) / std::max<int64_t>(1, List.Length()));
+               if (int(progress * 10) > logged) {
+                  logged = int(progress * 10);
+                  const double seconds = std::max(1.0, difftime(time(NULL), started));
+                  PilotLog(PLOG_INFO, "export: %d %% after %s, %s times real time", logged * 10, RecordingTime(int64_t(seconds) * SECOND).c_str(), Decimal(progress * List.Length() / SECOND / seconds, 2).c_str());
+                  }
                std::lock_guard<std::mutex> lock(mutex);
-               Job.progress = std::min(1.0, double(before + shown - part.begin) / std::max<int64_t>(1, List.Length()));
+               Job.progress = progress;
                continue;
                }
             for (auto &t : tracks) {
@@ -947,6 +1030,8 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
      unlink(partial.c_str());
      return false;
      }
+  PilotLog(PLOG_INFO, "export: %s, %s MB, %s kbit/s, finished after %s", RecordingTime(pictures.Position()).c_str(), Decimal(size / 1e6, 1).c_str(),
+           Decimal(size * 8.0 / 1000 * SECOND / pictures.Position(), 0).c_str(), RecordingTime(int64_t(difftime(time(NULL), started)) * SECOND).c_str());
   std::lock_guard<std::mutex> lock(mutex);
   Job.file = file;
   Job.size = size;

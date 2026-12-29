@@ -54,6 +54,9 @@ struct CutList {
 bool FindCommercials(const std::string &Directory, double FramesPerSecond, const CutRequest &Request, const std::atomic<bool> &Stop,
                      const std::function<void(double Progress)> &Progress, CutList &List, std::string &Error);
 
+// h:mm:ss.s for the log.
+std::string RecordingTime(int64_t Time);
+
 // Exported for tests:
 std::vector<TimeSpan> ReadMarks(const std::string &Directory, double FramesPerSecond, int64_t Length);
 

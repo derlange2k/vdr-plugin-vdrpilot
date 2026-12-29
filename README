@@ -231,6 +231,9 @@ uses the processor and not the graphics card, so depending on the computer it ma
 longer than the recording itself. VDR doesn't shut down in the meantime by itself. If it
 is stopped nevertheless, the export has to be started again.
 
+The syslog shows what has been found, the settings of the filters and of x264, the audio
+tracks, the progress and the result, in lines with "vdrpilot: export:".
+
 Commercials are found like this:
 
 - If the recording has editing marks, these count, exactly as when cutting with VDR. So
@@ -242,6 +245,8 @@ Commercials are found like this:
 - What was recorded before and after the programme is also removed, but with a reserve of
   1 minute at the beginning and 5 minutes at the end, unless there is a break.
 - If no logo can be found, or too little would remain, nothing is cut out.
+- This can be switched off in the settings of the app and the web app. Then the whole
+  recording is exported, and editing marks don't count either.
 
 This isn't perfect: channels that show their logo during commercials can't be cut
 this way, and trailers with the logo may remain. So have a look at the result before

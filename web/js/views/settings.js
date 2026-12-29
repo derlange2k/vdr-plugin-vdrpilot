@@ -1,4 +1,4 @@
-// Tab "Einstellungen": overview with four sub-screens.
+// Tab "Einstellungen": overview with five sub-screens.
 
 import { t } from '../i18n.js';
 import * as store from '../store.js';
@@ -7,7 +7,7 @@ import { button, h, header, icon, render, spinner } from '../ui.js';
 
 const accents = { blue: 'Blau', teal: 'Türkis', green: 'Grün', orange: 'Orange', red: 'Rot', pink: 'Pink', purple: 'Violett', indigo: 'Indigo' };
 
-export const settingsScreen = (page) => ({ server: serverScreen, appearance, remote, timers }[page] ?? overview)();
+export const settingsScreen = (page) => ({ server: serverScreen, appearance, remote, recordings, timers }[page] ?? overview)();
 
 const screen = (title, ...content) => h('div', { class: 'screen narrow' }, header({ title, back: '#/settings' }), content);
 const group = (title, rows, footer) => h('section', { class: 'group' }, title && h('h2', null, title), h('div', { class: 'rows' }, rows), footer && h('p', { class: 'footer' }, footer));
@@ -29,6 +29,7 @@ function overview() {
       link(t('VDR Server'), 'server', 'settings/server', { connected: t('Verbunden'), failed: t('Keine Verbindung') }[state.connection] ?? t('Verbinde …')),
       link(t('Darstellung'), 'palette', 'settings/appearance', t('Akzentfarbe und Vorschau')),
       link(t('Fernbedienung'), 'picture', 'settings/remote', t('Aktualisierung und Bildqualität')),
+      link(t('Aufnahmen'), 'film', 'settings/recordings', t('Export als MKV')),
       link(t('Timer'), 'timer', 'settings/timers', t('Vorlauf und Nachlauf')))));
   return { element, update };
 }
@@ -70,6 +71,14 @@ function remote() {
         })),
       ])),
     update,
+  };
+}
+
+function recordings() {
+  return {
+    element: screen(t('Aufnahmen'), group(t('Export als MKV'),
+      [toggle(t('Werbung entfernen'), settings.removesCommercials, (on) => store.set('removesCommercials', on))],
+      t('Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die MKV-Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.'))),
   };
 }
 

@@ -24,7 +24,7 @@ std::string Decimal(double Value, int Digits)
 
 void PilotLog(int Level, const char *Format, ...)
 {
-  char s[1024];
+  char s[2048];
   va_list ap;
   va_start(ap, Format);
   vsnprintf(s, sizeof(s), Format, ap);
