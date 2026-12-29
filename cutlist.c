@@ -492,7 +492,7 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
                }
             if (b.second < samples.size()) {
                int64_t t = samples[b.second].time;
-               span.end = FindCut(reader, std::max(span.begin, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
+               span.end = FindCut(reader, std::max<int64_t>(span.begin, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
                }
             if (span.Length() > 0)
                breaks.push_back(span);
@@ -514,7 +514,7 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
             }
         }
      if (wantedEnd > begin && wantedEnd < length) {
-        end = std::min(length, wantedEnd + 300 * SECOND);
+        end = std::min<int64_t>(length, wantedEnd + 300 * SECOND);
         for (const TimeSpan &b : breaks) {
             if (b.begin > wantedEnd - 60 * SECOND && b.begin < end) {
                end = b.begin;

@@ -212,3 +212,7 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Recordings can be exported as MKV files without their commercials. The new option
   --export sets the directory, see "Exporting recordings" in the README.
+
+2026-12-29: Version 0.26.1
+
+- Fixed compiling on 64-bit Linux.

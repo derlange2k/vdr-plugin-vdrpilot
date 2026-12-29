@@ -266,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
         channel = next((c for c in vdr.channels if path[1:2] == [c["id"]]), None)
         number = int(path[1]) if len(path) > 1 and path[1].isdigit() else 0
         if get and path == ["info"]:
-            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.26.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.26.1", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
         if get and path == ["system"] and not vdr.old:
             return self.send(vdr.system())
         if get and path == ["channels"]:
