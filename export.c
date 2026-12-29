@@ -3,8 +3,7 @@
  *
  * See the README file for copyright information and how to reach the author.
  *
- * The format follows the German scene rules for TV releases (2012 for HD, 2013 for SD):
- * x264 with CRF 19 at 25 pictures per second, square pixels, Dolby Digital sound.
+ * The format: x264 with CRF 19 at 25 pictures per second, square pixels, Dolby Digital sound.
  */
 
 #include "export.h"

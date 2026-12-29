@@ -252,8 +252,7 @@ This isn't perfect: channels that show their logo during commercials can't be cu
 this way, and trailers with the logo may remain. So have a look at the result before
 you delete the recording.
 
-The format is based on the German scene rules for TV releases (HD from 2012, SD from
-2013, see https://scenerules.org):
+The format of the files:
 
   Video     x264, High Profile, CRF 19, preset slow, 25 pictures per second (24 and 30
             stay as they are), deinterlaced
