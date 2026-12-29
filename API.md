@@ -1,6 +1,6 @@
 # vdrpilot HTTP API
 
-Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.25.1** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
+Complete reference of the HTTP interface of the VDR plugin **vdrpilot**, as of version **0.26.0** (API version 1). For installation, access rules and reverse proxy examples see the [README](README).
 
 - [Basics](#basics)
 - [Overview](#overview)
@@ -80,6 +80,9 @@ Two more checks protect against web pages that try to control VDR:
 | GET | [`/api/recordings/<id>`](#get-apirecordingsid) | One recording with its description | 0.3.0 |
 | DELETE | [`/api/recordings/<id>`](#delete-apirecordingsid) | Delete a recording | 0.3.0 |
 | POST | [`/api/recordings/<id>/play`](#post-apirecordingsidplay) | Replay a recording on the TV set | 0.3.0 |
+| POST | [`/api/recordings/<id>/export`](#post-apirecordingsidexport) | Export a recording without commercials as an MKV file | 0.26.0 |
+| GET | [`/api/exports`](#get-apiexports) | State of the exports | 0.26.0 |
+| DELETE | [`/api/exports/<export>`](#delete-apiexportsexport) | Cancel an export | 0.26.0 |
 | POST | [`/api/key/<key>`](#post-apikeykey) | Press a key of the remote control | 0.3.0 |
 | POST | [`/api/channel/<channel>`](#post-apichannelchannel) | Switch the TV set to a channel | 0.3.0 |
 | GET | [`/live/<channel>/index.m3u8`](#get-livechannelindexm3u8) | Live TV as an HLS stream | 0.1.0 |
@@ -598,7 +601,7 @@ Deletes a recording, as in VDR's own menu.
 curl -X DELETE 'http://vdr:3080/api/recordings/12?start=1798139700'
 ```
 
-Errors: `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use_replay`, `409 in_use`, `500 cant_delete`
+Errors: `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use_replay`, `409 in_use_export` (0.26.0), `409 in_use`, `500 cant_delete`
 
 ### POST /api/recordings/\<id\>/play
 
@@ -610,6 +613,51 @@ Replays a recording on the TV set. To watch it on the client, see [`/recording/<
 | `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
 
 Errors: `404 unknown_recording`, `409 changed`
+
+### POST /api/recordings/\<id\>/export
+
+(0.26.0) Finds the commercials and writes everything else to an MKV file in the directory given with the plugin's option `--export`. The recording itself isn't changed. This takes a long time, so the request only adds it to a queue, which is processed in the background with the lowest priority, one recording at a time. See "Exporting recordings" in the [README](README) for the format and how commercials are found.
+
+| Parameter | Description |
+|---|---|
+| `cut` | Optional. `0` keeps the whole recording. |
+| `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
+
+The reply is an [export](#get-apiexports). If this recording is already being exported or waiting, it is the existing one.
+
+Errors: `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
+
+### GET /api/exports
+
+(0.26.0) The exports since VDR was started, in the order in which they are processed.
+
+```json
+{"available":true,"exports":[
+ {"id":3,"recording":12,"start":1798139700,"title":"Tatort","state":"converting","progress":0.412,"remaining":1260,"method":"logo","commercials":3,"duration":5310,"removed":1290}
+]}
+```
+
+`available` is `false` if the plugin has been started without `--export`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | number | Number of the export |
+| `recording`, `start` | number | ID and start time of the recording |
+| `title` | string | Title of the recording |
+| `state` | string | `waiting`, `searching` (for commercials), `converting`, `done` or `failed` |
+| `progress` | number | 0 to 1, only while `searching` or `converting`, for each of them separately |
+| `remaining` | number, optional | Estimated seconds until the file is complete, only while `converting` |
+| `method` | string | How the commercials were found, only in the states `converting` and `done`: `marks` (VDR's editing marks), `logo` (the channel's logo) or `none` (nothing was found) |
+| `commercials` | number | Number of breaks that are left out, with `method` |
+| `duration`, `removed` | number | Length of the result and of everything that is left out, in seconds, with `method` |
+| `file`, `size` | string, number | Path on the server and bytes, only if `done` |
+| `error`, `message` | string | Reason in English, only if `failed` |
+
+### DELETE /api/exports/\<export\>
+
+(0.26.0) Cancels an export, or removes a finished one from the list. A complete file is kept, an incomplete one is deleted.
+
+Errors: `404 unknown_export`
 
 ## Remote control
 
@@ -846,6 +894,7 @@ Errors have a status other than 200 and this body:
 | 404 | `unknown_event` | No such programme on this channel |
 | 404 | `unknown_timer` | No such timer |
 | 404 | `unknown_recording` | No such recording |
+| 404 | `unknown_export` | No such export |
 | 404 | `unknown_key` | No such key |
 | 404 | `no_channel` | VDR isn't tuned to a channel |
 | 404 | `no_picture` | No picture could be read from the recording |
@@ -858,12 +907,16 @@ Errors have a status other than 200 and this body:
 | 409 | `timer_automatic` | VDR created this timer from a pattern and adjusts its times itself |
 | 409 | `in_use_timer` | The recording is still running |
 | 409 | `in_use_replay` | The recording is being replayed on the TV set |
+| 409 | `in_use_export` | The recording is being exported |
 | 409 | `in_use` | The recording is being edited, copied or moved |
 | 500 | `no_backup` | The backup before the import can't be written, nothing has been changed |
 | 500 | `cant_delete` | VDR can't delete the recording |
+| 500 | `cant_write` | VDR can't write to the directory for exports |
 | 500 | `unreadable` | The recording's index can't be read |
-| 501 | `no_encoder` | No usable encoder, see `/status` |
-| 501 | `old_format` | Recordings made by VDR versions before 1.7 can't be streamed |
+| 501 | `no_encoder` | No usable encoder, see `/status`. For exports: FFmpeg has no libx264 |
+| 501 | `no_export_directory` | The plugin has been started without `--export` |
+| 501 | `old_format` | Recordings made by VDR versions before 1.7 can't be streamed or exported |
+| 503 | `too_many_exports` | 50 recordings are already waiting |
 | 503 | `cant_switch` | VDR can't switch to this channel |
 | 503 | `keys_disabled` | VDR doesn't accept keys at the moment |
 | 503 | `too_many_keys` | VDR hasn't handled the previous keys yet |

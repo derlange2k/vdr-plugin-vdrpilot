@@ -54,6 +54,8 @@ export const state = {
   timers: [],
   hasLoadedTimers: false,
   recordings: [],
+  /** Exports as MKV (plugin 0.26). */
+  exports: [],
   /** Space for recordings in bytes: total and free (plugin 0.14). */
   disk: undefined,
   isLoadingChannels: false,
@@ -476,6 +478,39 @@ export async function play(recording, fromBeginning) {
   } catch (error) {
     report(error);
   }
+}
+
+/** The exports the plugin knows, nothing if it is too old for them. */
+export async function loadExports() {
+  try {
+    update({ exports: await run(vdr.exports) });
+  } catch (error) {
+    if (error.code === 'not_found') update({ exports: [] });
+  }
+}
+
+/** Returns true if the export has been started. */
+export async function startExport(recording) {
+  try {
+    await run(() => vdr.startExport(recording));
+    vibrate(20);
+    return true;
+  } catch (error) {
+    report(error);
+    return false;
+  } finally {
+    await loadExports();
+  }
+}
+
+/** Cancels an export, or removes a finished one from the list. */
+export async function removeExport(item) {
+  try {
+    await run(() => vdr.removeExport(item.id));
+  } catch (error) {
+    if (error.code !== 'unknown_export') report(error);
+  }
+  await loadExports();
 }
 
 export async function recordingInfo(recording) {

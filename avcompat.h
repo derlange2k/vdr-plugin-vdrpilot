@@ -72,45 +72,54 @@ inline int FrameChannels(const AVFrame *Frame)
 #endif
 }
 
-inline void SetStereo(AVFrame *Frame)
+inline void SetChannels(AVFrame *Frame, int Channels)
 {
 #ifdef PILOT_CH_LAYOUT
-  av_channel_layout_default(&Frame->ch_layout, 2);
+  av_channel_layout_default(&Frame->ch_layout, Channels);
 #else
-  Frame->channels = 2;
-  Frame->channel_layout = AV_CH_LAYOUT_STEREO;
+  Frame->channels = Channels;
+  Frame->channel_layout = av_get_default_channel_layout(Channels);
 #endif
 }
 
-inline void SetStereo(AVCodecContext *Ctx)
+inline void SetChannels(AVCodecContext *Ctx, int Channels)
 {
 #ifdef PILOT_CH_LAYOUT
-  av_channel_layout_default(&Ctx->ch_layout, 2);
+  av_channel_layout_default(&Ctx->ch_layout, Channels);
 #else
-  Ctx->channels = 2;
-  Ctx->channel_layout = AV_CH_LAYOUT_STEREO;
+  Ctx->channels = Channels;
+  Ctx->channel_layout = av_get_default_channel_layout(Channels);
 #endif
 }
 
-// Creates a resampler from the format of the given frame to stereo.
-inline SwrContext *NewStereoResampler(const AVFrame *In, AVSampleFormat Format, int Rate)
+inline int ParameterChannels(const AVCodecParameters *Par)
+{
+#ifdef PILOT_CH_LAYOUT
+  return Par->ch_layout.nb_channels;
+#else
+  return Par->channels;
+#endif
+}
+
+// Creates a resampler from the format of the given frame to 2 or 6 channels.
+inline SwrContext *NewResampler(const AVFrame *In, AVSampleFormat Format, int Rate, int Channels)
 {
   SwrContext *swr = NULL;
 #ifdef PILOT_CH_LAYOUT
-  AVChannelLayout stereo = {};
-  av_channel_layout_default(&stereo, 2);
+  AVChannelLayout out = {};
+  av_channel_layout_default(&out, Channels);
   AVChannelLayout in = {}; // av_channel_layout_copy() releases the previous contents
   if (In->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC)
      av_channel_layout_default(&in, In->ch_layout.nb_channels);
   else if (av_channel_layout_copy(&in, &In->ch_layout) < 0)
      return NULL;
-  int r = swr_alloc_set_opts2(&swr, &stereo, Format, Rate, &in, AVSampleFormat(In->format), In->sample_rate, 0, NULL);
+  int r = swr_alloc_set_opts2(&swr, &out, Format, Rate, &in, AVSampleFormat(In->format), In->sample_rate, 0, NULL);
   av_channel_layout_uninit(&in);
   if (r < 0)
      return NULL;
 #else
   int64_t in = In->channel_layout ? int64_t(In->channel_layout) : av_get_default_channel_layout(In->channels);
-  swr = swr_alloc_set_opts(NULL, AV_CH_LAYOUT_STEREO, Format, Rate, in, AVSampleFormat(In->format), In->sample_rate, 0, NULL);
+  swr = swr_alloc_set_opts(NULL, av_get_default_channel_layout(Channels), Format, Rate, in, AVSampleFormat(In->format), In->sample_rate, 0, NULL);
 #endif
   if (swr && swr_init(swr) < 0)
      swr_free(&swr);

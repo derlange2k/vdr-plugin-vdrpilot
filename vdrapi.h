@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <time.h>
 #include "api.h"
+#include "export.h"
 #include "format.h"
 #include "probe.h"
 #include "session.h"
@@ -33,6 +34,7 @@ private:
   FormatCache formats;
   SessionManager &manager;
   ChannelProbe probe;
+  Exporter exporter;
   std::mutex systemMutex; // protects the following members
   SystemMonitor monitor;
   std::string systemReply;
@@ -65,9 +67,13 @@ private:
   ApiReply DeleteTimer(int Id, const ApiRequest &Request);
   ApiReply DeleteRecording(int Id, const ApiRequest &Request);
   ApiReply Play(int Id, const ApiRequest &Request);
+  ApiReply Export(int Id, const ApiRequest &Request);
 public:
   cVdrApi(const char *Version, AccessCheck Allowed, SourceFactory &Factory, SessionManager &Manager);
-  void Stop(void) { probe.Stop(); }
+  void Stop(void) { probe.Stop(); exporter.Stop(); }
+  // Where recordings are exported to, has to be called before the server starts.
+  void SetExportDirectory(const std::string &Directory) { exporter.SetDirectory(Directory); }
+  bool Exporting(void) const { return exporter.Busy(); }
   void SetCacheDirectory(const std::string &Directory) { formats.Load(Directory + "/formats"); }
   virtual bool Allowed(uint32_t Address) override { return allowed(Address); }
   virtual ApiReply Handle(const ApiRequest &Request) override;

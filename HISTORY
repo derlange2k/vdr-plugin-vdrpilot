@@ -207,3 +207,8 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-28: Version 0.25.1
 
 - "Now" in the web app has some space above and below the subtitle of a programme.
+
+2026-12-29: Version 0.26.0
+
+- Recordings can be exported as MKV files without their commercials. The new option
+  --export sets the directory, see "Exporting recordings" in the README.

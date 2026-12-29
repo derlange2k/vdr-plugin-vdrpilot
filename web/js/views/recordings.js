@@ -5,7 +5,7 @@ import { t } from '../i18n.js';
 import * as previews from '../previews.js';
 import * as store from '../store.js';
 import { settings, state } from '../store.js';
-import { button, chip, confirmDialog, contextMenu, h, header, icon, iconButton, placeholder, render, showMenu, spinner } from '../ui.js';
+import { button, chip, confirmDialog, contextMenu, h, header, icon, iconButton, placeholder, progressBar, render, showMenu, spinner } from '../ui.js';
 import { connectionPlaceholder, description, detailHead, noResults } from './now.js';
 import { watch } from './player.js';
 
@@ -169,6 +169,28 @@ async function askAndDelete(recording) {
   return confirmed && store.deleteRecording(recording);
 }
 
+/** The details show the progress. */
+async function exportRecording(recording) {
+  if (await store.startExport(recording)) location.hash = `#/recordings/${recording.id}`;
+}
+
+const isActive = (item) => ['waiting', 'searching', 'converting'].includes(item?.state);
+
+function exportCard(item) {
+  const title = { waiting: 'Wartet auf den Export …', searching: 'Suche Werbung …', converting: 'Exportiere als MKV …', done: 'Als MKV exportiert', failed: 'Export fehlgeschlagen' }[item.state];
+  const removed = item.removed >= 60 ? i18n.duration(item.removed) : undefined;
+  const cut = { marks: removed && t('Nach Schnittmarken geschnitten, %@ entfernt', removed), logo: removed && t('%@ Werbung entfernt', removed), none: t('Keine Werbung gefunden') }[item.method];
+  const label = isActive(item) ? t('Abbrechen') : t('Ausblenden');
+  return h('div', { class: 'card export', 'data-key': 'export' },
+    h('div', null, icon(item.state === 'failed' ? 'warning' : item.state === 'done' ? 'check' : 'export'),
+      h('strong', { role: 'status' }, t(title)),
+      item.progress !== undefined && h('span', null, i18n.percent(item.progress)),
+      iconButton(label, 'close', () => store.removeExport(item), '', { 'data-key': 'export-close' })),
+    item.progress !== undefined && progressBar(item.progress),
+    [item.remaining && t('noch %@', i18n.duration(Math.max(item.remaining, 60))), cut, item.file?.split('/').pop(), item.size && i18n.bytes(item.size), item.message]
+      .filter(Boolean).map((text) => h('p', null, text)));
+}
+
 /** Loads the list and asks again until the plugin has read all picture sizes. */
 function recordingsLoader() {
   let timer, isStopped = false, wasConnected = false;
@@ -300,6 +322,7 @@ function tile(recording) {
         recording.length && h('span', null, `${recording.length} h`))));
   contextMenu(element, () => [
     { title: t('Aufnahme streamen'), symbol: 'play', action: () => watch({ recording }) },
+    { title: t('Als MKV exportieren'), symbol: 'export', action: () => exportRecording(recording) },
     { heading: t('Am Fernseher') },
     { title: t('Abspielen'), symbol: 'play', action: () => store.play(recording, false) },
     { title: t('Von vorn abspielen'), symbol: 'previous', action: () => store.play(recording, true) },
@@ -315,11 +338,25 @@ export function recordingScreen(number) {
   const backdrop = h('div', { class: 'backdrop' });
   const loader = recordingsLoader();
   const pictureView = h('div', { class: 'picture' });
+  let exportTimer;
   let recording, info, picture, large, view, isStopped = false, isLoading = true, isLoadingPicture = true;
 
   const find = () => state.recordings.find((r) => String(r.id) === number);
 
+  const findExport = () => state.exports.find((item) => item.recording === recording?.id);
+
+  async function followExport() {
+    clearTimeout(exportTimer);
+    await store.loadExports();
+    if (!isStopped && isActive(findExport())) exportTimer = setTimeout(followExport, 2000);
+  }
+
+  async function startExport() {
+    if (await store.startExport(recording) && !isStopped) followExport();
+  }
+
   async function loadDetails() {
+    followExport();
     store.recordingInfo(recording).then((result) => {
       info = result;
       isLoading = false;
@@ -362,6 +399,7 @@ export function recordingScreen(number) {
     }
     // With a known picture size there will be a picture, so keep the space for it.
     const showsPicture = picture || (isLoadingPicture && recording.format);
+    const item = findExport();
     const format = info?.format ?? recording.format;
     const key = (label, symbol, className, onclick) => button(label, { symbol, className, onclick, 'data-key': label });
     if (!picture && !pictureView.firstChild) pictureView.append(spinner());
@@ -372,6 +410,8 @@ export function recordingScreen(number) {
         showsPicture && pictureView,
         h('div', { class: 'recording-details' },
           key(t('Aufnahme streamen'), 'play', 'prominent', () => watch({ recording })),
+          item && exportCard(item),
+          !isActive(item) && key(t('Als MKV exportieren'), 'export', 'glass export-button', startExport),
           h('p', { class: 'label' }, t('Am Fernseher')),
           h('div', { class: 'two' },
             key(t('Abspielen'), 'play', 'glass', () => store.play(recording, false)),
@@ -393,6 +433,7 @@ export function recordingScreen(number) {
     element, update,
     destroy() {
       isStopped = true;
+      clearTimeout(exportTimer);
       loader.stop();
       view?.stop();
       if (large) URL.revokeObjectURL(large);

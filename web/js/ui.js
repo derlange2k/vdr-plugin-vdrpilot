@@ -134,8 +134,10 @@ export const chip = (text, symbol, tint = '') => h('span', { class: `chip ${tint
 
 export const spinner = (text) => h('div', { class: 'loading', role: 'status' }, h('span', { class: 'spinner' }), text && h('span', null, text));
 
-export function progress(event, now) {
-  const value = event.duration > 0 ? Math.min(Math.max((now - event.start) / 1000 / event.duration, 0), 1) : 0;
+export const progress = (event, now) => progressBar(event.duration > 0 ? Math.min(Math.max((now - event.start) / 1000 / event.duration, 0), 1) : 0);
+
+/** `value`: 0 to 1 */
+export function progressBar(value) {
   const percent = Math.round(value * 100);
   return h('div', { class: 'progress', role: 'progressbar', 'aria-label': t('Fortschritt'), 'aria-valuenow': percent, 'aria-valuemin': 0, 'aria-valuemax': 100 },
     h('div', { style: `width:${percent}%` }));

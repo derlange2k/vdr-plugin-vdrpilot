@@ -18,15 +18,23 @@
 #define VISIBLE       0.5  // share of the outline that has to be found in a picture
 #define UNIT        100    // length of an Outline
 
+// The outermost pixels may contain garbage.
+int LogoFinder::Left(int Corner)
+{
+  return Corner & 1 ? WIDTH - WIDTH / 50 - CORNER_WIDTH : WIDTH / 50;
+}
+
+int LogoFinder::Top(int Corner)
+{
+  return Corner & 2 ? HEIGHT - HEIGHT / 50 - CORNER_HEIGHT : HEIGHT / 50;
+}
+
 LogoFinder::Picture LogoFinder::Outlines(const uint8_t *Data, int Stride)
 {
-  // The outermost pixels may contain garbage.
-  const int marginX = WIDTH / 50, marginY = HEIGHT / 50;
   Picture result(CORNERS * CORNER_SIZE);
   Outline *o = result.data();
   for (int c = 0; c < CORNERS; c++) {
-      int left = c & 1 ? WIDTH - marginX - CORNER_WIDTH : marginX;
-      int top = c & 2 ? HEIGHT - marginY - CORNER_HEIGHT : marginY;
+      const int left = Left(c), top = Top(c);
       for (int y = top; y < top + CORNER_HEIGHT; y++) {
           const uint8_t *p = Data + y * Stride + left;
           for (int x = 0; x < CORNER_WIDTH; x++, p++, o++) {
@@ -127,4 +135,15 @@ bool LogoFinder::Shows(int Index) const
 bool LogoFinder::Shows(const uint8_t *Data, int Stride) const
 {
   return Visible(Outlines(Data, Stride)) >= VISIBLE;
+}
+
+double LogoFinder::Visible(const uint8_t *Data, int Stride, int &Background) const
+{
+  int64_t sum = 0;
+  for (int i : pixels) {
+      const int corner = i / CORNER_SIZE, y = i % CORNER_SIZE / CORNER_WIDTH, x = i % CORNER_WIDTH;
+      sum += Data[(Top(corner) + y) * Stride + Left(corner) + x];
+      }
+  Background = pixels.empty() ? 0 : int(sum / int64_t(pixels.size()));
+  return Visible(Outlines(Data, Stride));
 }

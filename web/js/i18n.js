@@ -100,6 +100,8 @@ export function bytes(value) {
   return isSmall ? withUnit(value / 1e9, 'gigabyte') : withUnit(value / 1e12, 'terabyte', 'short', 2);
 }
 
+export const percent = (value) => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(value);
+
 export function duration(seconds) {
   const minutes = Math.round(seconds / 60);
   const parts = [];

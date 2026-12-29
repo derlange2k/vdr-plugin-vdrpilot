@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <functional>
+#include "recording.h"
 #include "session.h"
 
 // The visible part of the on screen display and its position on the screen.
@@ -24,6 +25,12 @@ void LimitPictureSize(int &Width, int &Height);
 
 // Creates a JPEG picture. Both Frame and Osd may be NULL.
 bool RenderPicture(const AVFrame *Frame, const OsdImage *Osd, int Width, int Height, int Quality, std::string &Jpeg, std::string &Error);
+
+// Returns the first key frame at the reader's position.
+FramePtr NextKeyFrame(RecordingReader &Reader, std::string &Error);
+
+// Scales a picture for LogoFinder.
+FramePtr ToLogoSize(const AVFrame *Frame);
 
 // Decodes a picture of a recording at or before the given position in ms, or from a
 // random one in the middle part if it is negative. The latter shows the channel's logo,

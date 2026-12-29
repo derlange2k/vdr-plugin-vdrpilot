@@ -61,6 +61,10 @@ function describe({ error, message }) {
     case 'timer_automatic': return t('Der VDR passt die Zeiten dieses Timers selbst an das Programm an.');
     case 'in_use_timer': return t('Die Aufnahme läuft noch.');
     case 'in_use_replay': return t('Die Aufnahme wird gerade abgespielt.');
+    case 'in_use_export': return t('Die Aufnahme wird gerade exportiert.');
+    case 'no_export_directory': return t('Auf dem VDR ist kein Verzeichnis für Exporte eingestellt. Starte das Plugin vdrpilot mit der Option --export=<Verzeichnis>.');
+    case 'cant_write': return t('Der VDR darf nicht in das Verzeichnis für Exporte schreiben.');
+    case 'too_many_exports': return t('Es warten schon zu viele Aufnahmen auf den Export.');
     case 'in_use': return t('Die Aufnahme wird gerade bearbeitet.');
     default: return message;
   }
@@ -303,6 +307,12 @@ export const vdr = {
   play: (r, fromBeginning) => load(`/api/recordings/${r.id}/play`, {
     method: 'POST', query: { start: seconds(r.date), from: fromBeginning ? 'begin' : 'resume' },
   }),
+
+  /** Without commercials, runs in the background (plugin 0.26). */
+  startExport: (r) => since('0.26', t('Für den Export braucht der VDR das Plugin vdrpilot ab Version 0.26.'),
+    () => load(`/api/recordings/${r.id}/export`, { method: 'POST', query: { start: seconds(r.date) } })),
+  exports: async () => (await get('/api/exports')).exports,
+  removeExport: (number) => load(`/api/exports/${number}`, { method: 'DELETE' }),
 
   /** Starts a stream, waits until it can be played and returns its address. */
   async openStream(content, client, signal) {

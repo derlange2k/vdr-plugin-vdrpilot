@@ -30,6 +30,8 @@ private:
   std::vector<Picture> pictures;
   std::vector<int> pixels;     // the logo's outline, as indexes for Picture
   std::vector<Outline> logo;   // the direction at each of these pixels
+  static int Left(int Corner);
+  static int Top(int Corner);
   static Picture Outlines(const uint8_t *Data, int Stride);
   double Visible(const Picture &Picture) const; // 0...1
 public:
@@ -40,6 +42,9 @@ public:
   // Whether the logo can be seen in one of the added pictures, or in another one.
   bool Shows(int Index) const;
   bool Shows(const uint8_t *Data, int Stride) const;
+  // The part of the logo's outline that is visible, 0...1. Background is the average
+  // brightness there: a white logo can't be seen on a white background.
+  double Visible(const uint8_t *Data, int Stride, int &Background) const;
 };
 
 #endif //__VDRPILOT_LOGO_H

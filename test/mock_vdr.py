@@ -99,6 +99,7 @@ class Vdr:
              "start": evening - 310000, "duration": 3600, "width": 1280, "height": 720},
         ]}
         self.scans = 1
+        self.exports, self.next_export = [], 1
         self.sessions = {}
         self.log = []
 
@@ -265,7 +266,7 @@ class Handler(BaseHTTPRequestHandler):
         channel = next((c for c in vdr.channels if path[1:2] == [c["id"]]), None)
         number = int(path[1]) if len(path) > 1 and path[1].isdigit() else 0
         if get and path == ["info"]:
-            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.24.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
+            return self.send({"api": 1, "plugin": "0.8.0" if vdr.old else "0.26.0", "vdr": "2.6.0", "name": "test", "channel": vdr.current})
         if get and path == ["system"] and not vdr.old:
             return self.send(vdr.system())
         if get and path == ["channels"]:
@@ -338,17 +339,49 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(409, "changed")
             if post and path[2:] == ["play"]:
                 return self.send({})
+            if post and path[2:] == ["export"] and not vdr.old:
+                if number == 5:
+                    return self.error(409, "in_use_timer")
+                for export in vdr.exports:
+                    if export["recording"] == number and self.export(export)["state"] not in ("done", "failed"):
+                        return self.send(self.export(export))
+                vdr.exports = [e for e in vdr.exports if e["recording"] != number]
+                vdr.exports.append({"id": vdr.next_export, "recording": number, "start": recording["start"],
+                                    "title": recording["name"].split("~")[-1], "since": time.time()})
+                vdr.next_export += 1
+                return self.send(self.export(vdr.exports[-1]))
             if delete:
                 if number == 5:
                     return self.error(409, "in_use_replay")
                 del vdr.recordings[number]
                 return self.send({})
+        if path == ["exports"] and get and not vdr.old:
+            return self.send({"available": True, "exports": [self.export(e) for e in vdr.exports]})
+        if path[:1] == ["exports"] and delete and not vdr.old:
+            count = len(vdr.exports)
+            vdr.exports = [e for e in vdr.exports if e["id"] != number]
+            return self.send({}) if len(vdr.exports) < count else self.error(404, "unknown_export")
         if path[:1] == ["key"] and post:
             return self.send({})
         if path[:1] == ["channel"] and post and channel:
             vdr.current = channel
             return self.send(channel)
         self.error(404, "not_found")
+
+    def export(self, export):
+        """Searches for 10 s and converts for 30 s. Recording 4 fails."""
+        item = {k: v for k, v in export.items() if k != "since"}
+        t = time.time() - export["since"]
+        if t < 2:
+            return {**item, "state": "waiting"}
+        if t < 12:
+            return {**item, "state": "searching", "progress": round((t - 2) / 10, 3)}
+        if item["recording"] == 4:
+            return {**item, "state": "failed", "error": "export_failed", "message": "can't write /srv/export: No space left on device"}
+        item.update(method="logo", commercials=3, duration=5310, removed=1290)
+        if t < 42:
+            return {**item, "state": "converting", "progress": round((t - 12) / 30, 3), "remaining": int(42 - t)}
+        return {**item, "state": "done", "file": f"/srv/export/{item['title'].replace(' ', '.')}.German.720p.HDTV.x264-VDR.mkv", "size": 3412345678}
 
     # MARK: List of channels
 

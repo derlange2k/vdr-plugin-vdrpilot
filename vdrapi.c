@@ -238,6 +238,11 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
         return Recordings();
      if (p.size() == 2 && What == "recordings")
         return Recording(Id);
+     if (p.size() == 1 && What == "exports") {
+        ApiReply r;
+        r.body = exporter.ListJson();
+        return r;
+        }
      }
   else {
      std::lock_guard<std::mutex> lock(mutex);
@@ -261,6 +266,10 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
         return DeleteRecording(Id, Request);
      if (Post && p.size() == 3 && What == "recordings" && p[2] == "play")
         return Play(Id, Request);
+     if (Post && p.size() == 3 && What == "recordings" && p[2] == "export")
+        return Export(Id, Request);
+     if (Delete && p.size() == 2 && What == "exports")
+        return exporter.Remove(Id) ? ApiReply() : ApiReply::Error(404, "unknown_export", "there is no such export");
      }
   return ApiReply::Error(404, "not_found", "there is nothing at this address");
 }
@@ -268,7 +277,7 @@ ApiReply cVdrApi::Handle(const ApiRequest &Request)
 ApiReply cVdrApi::Info(void)
 {
   cJson j;
-  j.Add("api", API_VERSION).Add("plugin", version).Add("vdr", VDRVERSION).Add("name", Setup.SVDRPHostName);
+  j.Add("api", API_VERSION).Add("plugin", version).Add("vdr", VDRVERSION).Add("name", Setup.SVDRPHostName).Flag("export", !exporter.Directory().empty());
   LOCK_CHANNELS_READ;
   if (const cChannel *Channel = Channels->GetByNumber(cDevice::CurrentChannel()))
      j.Object("channel", ChannelJson(Channel));
@@ -1564,6 +1573,8 @@ ApiReply cVdrApi::DeleteRecording(int Id, const ApiRequest &Request)
      return ApiReply::Error(409, "in_use", "the recording is being edited, copied or moved");
      }
   cString FileName = Recording->FileName();
+  if (exporter.Uses(*FileName))
+     return ApiReply::Error(409, "in_use_export", "the recording is being exported");
   if (!Recording->Delete())
      return ApiReply::Error(500, "cant_delete", "VDR can't delete the recording");
 #if VDRVERSNUM >= 20800
@@ -1600,6 +1611,53 @@ ApiReply cVdrApi::Play(int Id, const ApiRequest &Request)
   cControl::Launch(new cReplayControl);
   cControl::Attach();
   return ApiReply();
+}
+
+ApiReply cVdrApi::Export(int Id, const ApiRequest &Request)
+{
+  ExportRequest r;
+  {
+    LOCK_RECORDINGS_READ;
+    const cRecording *Recording = Recordings->GetById(Id);
+    if (!Recording)
+       return UnknownRecording();
+    if (!SameStart(Request, Recording->Start()))
+       return Changed();
+    if (Recording->IsPesRecording())
+       return ApiReply::Error(501, "old_format", "recordings made by VDR versions before 1.7 can't be exported");
+    if (int Use = Recording->IsInUse() & ~ruReplay) {
+       if (Use & ruTimer)
+          return ApiReply::Error(409, "in_use_timer", "the recording is still running");
+       return ApiReply::Error(409, "in_use", "the recording is being edited, copied or moved");
+       }
+    const cRecordingInfo *Info = Recording->Info();
+    r.id = Id;
+    r.directory = Recording->FileName();
+    r.framesPerSecond = Recording->FramesPerSecond();
+    r.start = Recording->Start();
+    r.title = ToUtf8(Info->Title());
+    r.shortText = ToUtf8(Info->ShortText());
+    r.description = ToUtf8(Info->Description());
+    if (r.title.empty()) {
+       r.title = ToUtf8(Recording->Name());
+       r.title.erase(0, r.title.rfind(FOLDERDELIMCHAR) + 1); // npos + 1 is 0
+       }
+    r.cut.wholeRecording = Request.Arg("cut") == "0";
+    // The marks of an edited recording only show where something has been cut out:
+    r.cut.ignoreMarks = Recording->IsEdited();
+    const cEvent *Event = Info->GetEvent();
+    if (Event && Event->StartTime() > 0 && Event->Duration() > 0 && Event->EndTime() > r.start) {
+       r.cut.programmeBegin = std::max<int64_t>(0, Event->StartTime() - r.start) * 90000;
+       r.cut.programmeEnd = int64_t(Event->EndTime() - r.start) * 90000;
+       }
+  }
+  std::string Code, Error;
+  ApiReply Reply;
+  Reply.body = exporter.Add(r, Code, Error) + "\n";
+  if (!Code.empty())
+     return ApiReply::Error(Code == "too_many_exports" ? 503 : Code == "cant_write" ? 500 : 501, Code, Error);
+  isyslog("vdrpilot: %s exports recording %s", Request.address.c_str(), r.directory.c_str());
+  return Reply;
 }
 
 ApiReply cVdrApi::FindRecording(int Id, const ApiRequest &Request, RecordingFiles &Files)

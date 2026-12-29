@@ -53,6 +53,9 @@ msgstr "HTTP-Port (Neustart nötig)"
 msgid "VDR Pilot is streaming"
 msgstr "VDR Pilot streamt gerade"
 
+msgid "VDR Pilot is exporting a recording"
+msgstr "VDR Pilot exportiert eine Aufnahme"
+
 msgid "never"
 msgstr "nie"
 

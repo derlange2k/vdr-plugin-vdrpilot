@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.25.1";
+static const char *VERSION        = "0.26.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -194,6 +194,8 @@ const char *cPluginVdrpilot::CommandLineHelp(void)
 {
   return "  -d DEV,   --device=DEV   use the given render node for VAAPI\n"
          "                           (default: the first one that works)\n"
+         "  -e DIR,   --export=DIR   where to put recordings exported as MKV files, without\n"
+         "                           this option exporting isn't possible\n"
          "  -H NAME,  --host=NAME    also accept requests to this host name, may be\n"
          "                           given several times (see README, Access)\n"
          "  -w DIR,   --web=DIR      deliver the web app in this directory instead of the\n"
@@ -204,14 +206,17 @@ bool cPluginVdrpilot::ProcessArgs(int argc, char *argv[])
 {
   static const struct option Options[] = {
     { "device", required_argument, NULL, 'd' },
+    { "export", required_argument, NULL, 'e' },
     { "host", required_argument, NULL, 'H' },
     { "web", required_argument, NULL, 'w' },
     { NULL, 0, NULL, 0 }
     };
   int c;
-  while ((c = getopt_long(argc, argv, "d:H:w:", Options, NULL)) != -1) {
+  while ((c = getopt_long(argc, argv, "d:e:H:w:", Options, NULL)) != -1) {
         if (c == 'd')
            device = optarg;
+        else if (c == 'e')
+           api.SetExportDirectory(optarg);
         else if (c == 'H')
            server.AddHostName(optarg);
         else if (c == 'w')
@@ -280,7 +285,9 @@ void cPluginVdrpilot::Stop(void)
 
 cString cPluginVdrpilot::Active(void)
 {
-  return manager.Count() ? tr("VDR Pilot is streaming") : NULL;
+  if (manager.Count())
+     return tr("VDR Pilot is streaming");
+  return api.Exporting() ? tr("VDR Pilot is exporting a recording") : NULL;
 }
 
 cMenuSetupPage *cPluginVdrpilot::SetupMenu(void)

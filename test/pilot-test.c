@@ -5,11 +5,13 @@
  *
  * Usage: pilot-test [-p port] [-e encoder] [-f full frame rate 1|2] [-s segment seconds] [-x max sessions]
  *                   [-c seconds] [-l count] [-m] [-r directory] [-F frames per second] [-t pid] file.ts...
+ *        pilot-test -r directory [-F frames per second] -E target directory [-T title]
  * -c simulates a channel that is encrypted for the first seconds, -l lets the
  * first streams lose their tuner after two seconds. -m shows a menu in the pictures
  * from /grab.jpg, SIGUSR1 switches to the next channel.
  * -r serves a VDR recording as /recording/1/index.m3u8, -F gives its frame rate.
  * -t gives the PID of the teletext in the files.
+ * -E exports the recording without its commercials to an MKV file and quits.
  * The files are available as channels 1, 2, ... and are repeated endlessly.
  */
 
@@ -19,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include "../export.h"
 #include "../http.h"
 
 static volatile sig_atomic_t Quit = 0;
@@ -135,6 +138,29 @@ static bool TestMenu(OsdImage &Osd)
   return true;
 }
 
+static int Export(const RecordingFiles &Files, const std::string &Directory, const std::string &Title)
+{
+  Exporter exporter;
+  exporter.SetDirectory(Directory);
+  ExportRequest request;
+  request.directory = Files.directory;
+  request.framesPerSecond = Files.framesPerSecond > 0 ? Files.framesPerSecond : 25;
+  request.start = time(NULL);
+  request.title = Title;
+  std::string code, error;
+  if (exporter.Add(request, code, error).empty()) {
+     fprintf(stderr, "%s\n", error.c_str());
+     return 1;
+     }
+  while (!Quit && exporter.Busy()) {
+        usleep(500000);
+        fprintf(stderr, "%s", exporter.ListJson().c_str());
+        }
+  const std::string list = exporter.ListJson();
+  printf("%s", list.c_str());
+  return list.find("\"done\"") == std::string::npos;
+}
+
 int main(int argc, char *argv[])
 {
   setlocale(LC_ALL, ""); // like VDR, this affects the decimal separator
@@ -142,9 +168,9 @@ int main(int argc, char *argv[])
   PilotConfig config;
   FileFactory factory;
   TestApi api;
-  std::string web, host;
+  std::string web, host, target, title = "Test";
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -156,6 +182,8 @@ int main(int argc, char *argv[])
           case 'F': api.files.framesPerSecond = atof(optarg); break;
           case 'w': web = optarg; break;
           case 'H': host = optarg; break;
+          case 'E': target = optarg; break;
+          case 'T': title = optarg; break;
           case 't': TeletextPid = strtol(optarg, NULL, 0); break;
           case 'm': ShowMenu = true; break;
           case 'l': LoseCount = atoi(optarg); break;
@@ -167,6 +195,8 @@ int main(int argc, char *argv[])
   static int NumFiles = int(factory.files.size());
   signal(SIGUSR1, [](int) { CurrentChannel = CurrentChannel % NumFiles + 1; });
   signal(SIGTERM, [](int) { Quit = 1; });
+  if (!target.empty())
+     return Export(api.files, target, title);
   SessionManager manager(factory);
   manager.SetConfig(config);
   if (!manager.Codecs()->Usable())

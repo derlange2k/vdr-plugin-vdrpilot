@@ -3,8 +3,8 @@ This is a "plugin" for the Video Disk Recorder (VDR).
 Description:   Live TV (adaptive HLS stream), remote control, programme guide
                with search, teletext, timers, recordings (also as a stream) and
                an editor for the channel list and the state of tuners and
-               server, for the iOS app "VDR Pilot" and for browsers (web app
-               included)
+               server, export of recordings without commercials, for the iOS
+               app "VDR Pilot" and for browsers (web app included)
 License:       GNU General Public License, version 2 or later (see COPYING);
                includes hls.js 1.7.5, Apache License 2.0 (see web/vendor)
 Requirements:  VDR 2.4 or later, FFmpeg 4.4 or later, C++14 compiler
@@ -214,6 +214,54 @@ nginx, /etc/nginx/sites-available/vdrpilot:
 
 Test (asks for the password): curl -u vdr https://vdr.example.com/status
 
+Exporting recordings
+--------------------
+
+The plugin can export recordings as MKV files without their commercials. Start it with
+the directory where the files shall go:
+
+  vdr -P "vdrpilot --export=/srv/video/export"
+
+The user that runs VDR must be allowed to write there. Then the app and the web app
+offer "Export as MKV" for every recording. Nothing but FFmpeg with libx264 is needed, and
+the recording itself isn't changed.
+
+Exporting runs in the background with the lowest priority, one recording at a time. It
+uses the processor and not the graphics card, so depending on the computer it may take
+longer than the recording itself. VDR doesn't shut down in the meantime by itself. If it
+is stopped nevertheless, the export has to be started again.
+
+Commercials are found like this:
+
+- If the recording has editing marks, these count, exactly as when cutting with VDR. So
+  you can set or correct them with VDR if the automatic detection was wrong. A recording
+  that has already been cut is exported as it is.
+- Otherwise the plugin finds out what the channel's logo looks like and leaves out
+  the parts without it. Breaks have between 1 and 20 minutes. It cuts where the picture is
+  black, the sound is silent or the scene changes.
+- What was recorded before and after the programme is also removed, but with a reserve of
+  1 minute at the beginning and 5 minutes at the end, unless there is a break.
+- If no logo can be found, or too little would remain, nothing is cut out.
+
+This isn't perfect: channels that show their logo during commercials can't be cut
+this way, and trailers with the logo may remain. So have a look at the result before
+you delete the recording.
+
+The format is based on the German scene rules for TV releases (HD from 2012, SD from
+2013, see https://scenerules.org):
+
+  Video     x264, High Profile, CRF 19, preset slow, 25 pictures per second (24 and 30
+            stay as they are), deinterlaced
+            1080 lines: only black bars are removed, level 4.1
+            720 lines:  not cropped or scaled, level 4.1
+            576 lines:  without black bars, square pixels, 720 (4:3: 640) pixels wide,
+                        level 3.1
+            UHD is reduced to 1080 lines and normal colors
+  Sound     Dolby Digital is copied. Anything else is converted to Dolby Digital, stereo
+            with 192 kbit/s. German first, and one more language if there is one
+  Name      Title.Episode.German.720p.HDTV.x264-VDR.mkv, only with letters, digits, dots
+            and the hyphen. The date is added if the file already exists
+
 AirPlay
 -------
 
@@ -399,6 +447,10 @@ done.
   GET    /api/recordings/<id>           Also channel and description
   DELETE /api/recordings/<id>
   POST   /api/recordings/<id>/play      Optional ?from=begin
+  POST   /api/recordings/<id>/export    Export without commercials as MKV. Optional:
+                                        ?cut=0 (keep everything)
+  GET    /api/exports                   State of the exports
+  DELETE /api/exports/<export>          Cancel an export
   POST   /api/key/<key>                 Like SVDRP's HITK, e.g. Up or Volume+
   POST   /api/channel/<channel>         Switches to this channel
 
@@ -417,15 +469,16 @@ Channels used by a timer can't be deleted. Before an import, the present channel
 saved as channels.conf.vdrpilot next to VDR's channels.conf. If VDR changes channels by
 itself (setup "DVB/Update channels"), it still does so after they have been edited.
 
-VDR assigns new ids when it is restarted. DELETE and play therefore accept an
-optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
+VDR assigns new ids when it is restarted. DELETE, play and export therefore
+accept an optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
 More errors: 400 bad_timer, bad_time, bad_text, bad_channel, bad_group, bad_position,
 bad_line, no_channels, 409 duplicate_channel, channel_used, last_channel, 500 no_backup,
 413 bad_body, 404 unknown_key, unknown_timer,
 unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,
-in_use_replay, in_use, 500 cant_delete, 503 cant_switch, keys_disabled, too_many_keys,
-and for teletext 400 bad_page, 404 no_teletext.
+in_use_replay, in_use_export, in_use, 500 cant_delete, 503 cant_switch, keys_disabled, too_many_keys,
+for teletext 400 bad_page, 404 no_teletext, and for exports 404 unknown_export,
+500 cant_write, 501 no_export_directory, no_encoder, old_format, 503 too_many_exports.
 
 Pictures without an output device
 ---------------------------------

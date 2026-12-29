@@ -315,8 +315,7 @@ static int ReadRecording(void *Opaque, uint8_t *Buf, int Size)
   return n > 0 ? n : AVERROR_EOF;
 }
 
-// Returns the first key frame at the reader's position.
-static FramePtr NextKeyFrame(RecordingReader &Reader, std::string &Error)
+FramePtr NextKeyFrame(RecordingReader &Reader, std::string &Error)
 {
   const int size = 188 * 64;
   ReadLimit limit = { &Reader, MAX_BYTES };
@@ -383,7 +382,7 @@ static int64_t ToMs(int64_t Time)
   return (Time + 89) / 90;
 }
 
-static FramePtr ToLogoSize(const AVFrame *Frame)
+FramePtr ToLogoSize(const AVFrame *Frame)
 {
   char chain[64];
   snprintf(chain, sizeof(chain), "scale=%d:%d:flags=area,format=gray", LogoFinder::WIDTH, LogoFinder::HEIGHT);

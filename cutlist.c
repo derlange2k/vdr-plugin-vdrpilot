@@ -1,0 +1,545 @@
+/*
+ * cutlist.c: Finding the commercials in a recording
+ *
+ * See the README file for copyright information and how to reach the author.
+ */
+
+#include "cutlist.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <algorithm>
+#include <map>
+#include <tuple>
+#include <utility>
+#include "demux.h"
+#include "logo.h"
+#include "picture.h"
+#include "pilotconfig.h"
+
+#define SECOND 90000LL
+#define SAMPLE_SECONDS      2   // distance of the pictures that are examined
+#define MAX_SHAPE_PICTURES 300  // if only the shape is of interest
+#define LOGO_PICTURES      90   // to find out what the logo looks like
+#define SWITCH_COST         6.0 // how many pictures have to agree before the logo has gone or come back
+#define WHITE             205   // logos are hardly visible on a background brighter than this
+#define MIN_BREAK          60   // seconds, there are no shorter commercial breaks...
+#define MAX_BREAK        1200   // ...and no longer ones
+#define MIN_PROGRAMME      90   // the channel's own trailers between commercials do have the logo
+#define MIN_LOGO_SHARE      0.5 // of the recording, otherwise it isn't the logo
+#define MIN_KEPT            0.6 // of the programme's duration, otherwise something is wrong
+#define BLACK              24   // brightness of a row or a picture
+#define DARK               30   // too dark to see where black bars begin
+#define SILENCE             0.003 // root mean square
+
+// --- Marks -----------------------------------------------------------------
+
+// Like VDR's cMarks: each line begins with h:mm:ss.ff, marks at the same position cancel
+// each other out.
+std::vector<TimeSpan> ReadMarks(const std::string &Directory, double FramesPerSecond, int64_t Length)
+{
+  std::vector<int64_t> marks;
+  if (FILE *f = fopen((Directory + "/marks").c_str(), "re")) {
+     char line[1024];
+     while (fgets(line, sizeof(line), f)) {
+           int h, m, s, n = 1;
+           if (sscanf(line, "%d:%d:%d.%d", &h, &m, &s, &n) >= 3) {
+              double frame = round((h * 3600.0 + m * 60 + s) * FramesPerSecond) + n - 1; // the first one is 1
+              marks.push_back(int64_t(std::max(0.0, frame) * SECOND / FramesPerSecond));
+              }
+           }
+     fclose(f);
+     }
+  std::sort(marks.begin(), marks.end());
+  std::vector<TimeSpan> parts;
+  for (size_t i = 0; i < marks.size(); ) {
+      if (i + 1 < marks.size() && marks[i] == marks[i + 1])
+         i += 2;
+      else {
+         TimeSpan part = { marks[i++], Length };
+         while (i + 1 < marks.size() && marks[i] == marks[i + 1])
+               i += 2;
+         if (i < marks.size())
+            part.end = std::min(Length, marks[i++]);
+         if (part.Length() > 0)
+            parts.push_back(part);
+         }
+      }
+  return parts;
+}
+
+// --- Pictures --------------------------------------------------------------
+
+// Access to the brightness, which is all that matters here.
+class Luma {
+private:
+  const AVFrame *frame;
+  int step, shift, offset;
+  bool wide, valid;
+public:
+  explicit Luma(const AVFrame *Frame) :frame(Frame)
+  {
+    const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(AVPixelFormat(Frame->format));
+    valid = d && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_HWACCEL)) && d->comp[0].plane == 0;
+    step = valid ? d->comp[0].step : 1;
+    offset = valid ? d->comp[0].offset : 0;
+    wide = valid && d->comp[0].depth > 8;
+    shift = valid ? d->comp[0].shift + d->comp[0].depth - 8 : 0;
+  }
+  bool Valid(void) const { return valid; }
+  int At(int X, int Y) const
+  {
+    const uint8_t *p = frame->data[0] + Y * frame->linesize[0] + offset + X * step;
+    return wide ? (p[0] | p[1] << 8) >> shift : *p;
+  }
+};
+
+struct Bars {
+  int left = 0, top = 0, right = 0, bottom = 0;
+};
+
+// Is this row or column black, apart from some noise?
+static bool IsBlack(const Luma &Luma, int X, int Y, int Dx, int Dy, int Count)
+{
+  int bright = 0;
+  for (int i = 0; i < Count; i++)
+      bright += Luma.At(X + i * Dx, Y + i * Dy) > BLACK + 8;
+  return bright * 200 <= Count;
+}
+
+static Bars FindBars(const Luma &Luma, int Width, int Height)
+{
+  Bars b;
+  // Only look at the middle, because the channel's logo may be on top of the bars.
+  const int x = Width / 5, nx = Width * 3 / 5 / 4, y = Height / 4, ny = Height / 2 / 2;
+  while (b.top < Height / 3 && IsBlack(Luma, x, b.top, 4, 0, nx))
+        b.top++;
+  while (b.bottom < Height / 3 && IsBlack(Luma, x, Height - 1 - b.bottom, 4, 0, nx))
+        b.bottom++;
+  while (b.left < Width / 3 && IsBlack(Luma, b.left, y, 0, 2, ny))
+        b.left++;
+  while (b.right < Width / 3 && IsBlack(Luma, Width - 1 - b.right, y, 0, 2, ny))
+        b.right++;
+  return b;
+}
+
+struct Sample {
+  int64_t time = 0;
+  double evidence = 0; // from -1: there is no logo, to 1: there is one
+  bool dark = false;
+  int width = 0, height = 0;
+  AVRational sar = { 1, 1 };
+  AVColorSpace colorspace = AVCOL_SPC_UNSPECIFIED;
+  Bars bars;
+};
+
+static int64_t InnerBrightness(const Luma &Luma, int Width, int Height)
+{
+  int64_t sum = 0, n = 0;
+  for (int y = 0; y < Height; y += 8) {
+      for (int x = 0; x < Width; x += 8, n++)
+          sum += Luma.At(x, y);
+      }
+  return n ? sum / n : 0;
+}
+
+static void Describe(const AVFrame *Frame, Sample &Sample)
+{
+  Sample.width = Frame->width;
+  Sample.height = Frame->height;
+  if (Frame->sample_aspect_ratio.num > 0 && Frame->sample_aspect_ratio.den > 0)
+     Sample.sar = Frame->sample_aspect_ratio;
+  Sample.colorspace = Frame->colorspace;
+  Luma luma(Frame);
+  Sample.dark = !luma.Valid() || InnerBrightness(luma, Frame->width, Frame->height) < DARK;
+  if (!Sample.dark)
+     Sample.bars = FindBars(luma, Frame->width, Frame->height);
+}
+
+// Stations sometimes change the format for a moment, so take what occurs most often.
+// The bars are those of the picture with the most content, except for some outliers.
+static bool FindShape(const std::vector<Sample> &Samples, const std::vector<TimeSpan> &Parts, PictureShape &Shape)
+{
+  typedef std::tuple<int, int, int, int> Format;
+  auto format = [](const Sample &s) { return Format(s.width, s.height, s.sar.num, s.sar.den); };
+  std::map<Format, int> count;
+  std::vector<const Sample *> kept;
+  for (const Sample &s : Samples) {
+      for (const TimeSpan &p : Parts) {
+          if (s.width && s.time >= p.begin && s.time < p.end) {
+             kept.push_back(&s);
+             count[format(s)]++;
+             }
+          }
+      }
+  if (kept.empty())
+     return false;
+  Format best = std::max_element(count.begin(), count.end(), [](const std::pair<const Format, int> &a, const std::pair<const Format, int> &b) { return a.second < b.second; })->first;
+  std::vector<int> left, top, right, bottom;
+  for (const Sample *s : kept) {
+      if (format(*s) != best)
+         continue;
+      Shape.width = s->width;
+      Shape.height = s->height;
+      Shape.sar = s->sar;
+      Shape.colorspace = s->colorspace;
+      if (!s->dark) {
+         left.push_back(s->bars.left);
+         top.push_back(s->bars.top);
+         right.push_back(s->bars.right);
+         bottom.push_back(s->bars.bottom);
+         }
+      }
+  auto size = [](std::vector<int> &v) {
+    if (v.empty())
+       return 0;
+    std::sort(v.begin(), v.end());
+    return v[v.size() / 100];
+    };
+  Shape.left = double(size(left)) / Shape.width;
+  Shape.right = double(size(right)) / Shape.width;
+  Shape.top = double(size(top)) / Shape.height;
+  Shape.bottom = double(size(bottom)) / Shape.height;
+  return true;
+}
+
+// --- Logo ------------------------------------------------------------------
+
+static FramePtr GrayPicture(RecordingReader &Reader, int64_t Time, Sample *Sample = NULL)
+{
+  std::string e;
+  FramePtr f = Reader.Seek(Time) >= 0 ? NextKeyFrame(Reader, e) : FramePtr();
+  if (!f)
+     return f;
+  if (Sample)
+     Describe(f.get(), *Sample);
+  return ToLogoSize(f.get());
+}
+
+// Finds the most likely sequence of times with and without the logo (Viterbi algorithm).
+// Returns the indexes of the first and one past the last sample of those without.
+static std::vector<std::pair<size_t, size_t>> WithoutLogo(const std::vector<Sample> &Samples)
+{
+  const size_t n = Samples.size();
+  std::vector<uint8_t> from[2] = { std::vector<uint8_t>(n), std::vector<uint8_t>(n) };
+  double score[2] = { 0, 0 };
+  for (size_t i = 0; i < n; i++) {
+      double next[2];
+      for (int s = 0; s < 2; s++) { // 1 = with logo
+          bool stay = i == 0 || score[s] >= score[!s] - SWITCH_COST;
+          from[s][i] = uint8_t(stay ? s : !s);
+          next[s] = (stay ? score[s] : score[!s] - SWITCH_COST) + (s ? Samples[i].evidence : -Samples[i].evidence);
+          }
+      score[0] = next[0];
+      score[1] = next[1];
+      }
+  std::vector<std::pair<size_t, size_t>> result;
+  int state = score[1] >= score[0];
+  size_t end = n;
+  for (size_t i = n; i-- > 0; ) {
+      int previous = from[state][i];
+      if (!state && (i == 0 || previous))
+         result.push_back(std::make_pair(i, end));
+      if (state && !previous)
+         end = i;
+      state = previous;
+      }
+  std::reverse(result.begin(), result.end());
+  return result;
+}
+
+// Joins times without the logo that belong to the same commercial break, and removes
+// those that are no commercials.
+static std::vector<std::pair<size_t, size_t>> Breaks(const std::vector<std::pair<size_t, size_t>> &Spans)
+{
+  struct Break {
+    size_t begin, end, without;
+  };
+  std::vector<Break> list;
+  for (auto &s : Spans) {
+      const size_t length = s.second - s.first;
+      if (!list.empty() && (s.first - list.back().end) * SAMPLE_SECONDS < MIN_PROGRAMME) {
+         list.back().end = s.second;
+         list.back().without += length;
+         }
+      else
+         list.push_back({ s.first, s.second, length });
+      }
+  std::vector<std::pair<size_t, size_t>> result;
+  for (const Break &b : list) {
+      const size_t length = b.end - b.begin;
+      if (b.without * SAMPLE_SECONDS >= MIN_BREAK && length * SAMPLE_SECONDS <= MAX_BREAK && b.without * 10 >= length * 6)
+         result.push_back(std::make_pair(b.begin, b.end));
+      }
+  return result;
+}
+
+// --- Exact position --------------------------------------------------------
+
+struct Instant { // a picture
+  int64_t time = 0;
+  bool black = false;
+  double change = 0; // compared to the previous one
+};
+
+#define GRID_X 32
+#define GRID_Y 18
+
+// Finds the best place for a cut between From and To: black and silent, or at least a
+// change of the scene, and preferably near Target.
+static int64_t FindCut(RecordingReader &Reader, int64_t From, int64_t To, int64_t Target, const std::atomic<bool> &Stop)
+{
+  From = std::max<int64_t>(0, From);
+  RecordingDemuxer demuxer(Reader, Stop);
+  std::string e;
+  if (!demuxer.Open(From, e))
+     return Target;
+  StreamDecoder video, audio;
+  std::vector<Instant> pictures;
+  std::vector<TimeSpan> silence;
+  std::vector<int> last;
+  int track = -1;
+  PacketPtr packet(av_packet_alloc());
+  int64_t position = From;
+  auto picture = [&](FramePtr f) {
+    if (f->pts == AV_NOPTS_VALUE || f->pts < From || f->pts > To)
+       return true;
+    Luma luma(f.get());
+    if (!luma.Valid())
+       return true;
+    std::vector<int> grid(GRID_X * GRID_Y);
+    for (int y = 0; y < GRID_Y; y++) {
+        for (int x = 0; x < GRID_X; x++) {
+            int sum = 0;
+            for (int i = 0; i < 16; i++) // without the edges, which may contain garbage
+                sum += luma.At(int((x + 0.1 + (i % 4) * 0.25) * f->width / GRID_X), int((y + 0.1 + (i / 4) * 0.25) * f->height / GRID_Y));
+            grid[y * GRID_X + x] = sum / 16;
+            }
+        }
+    Instant p;
+    p.time = f->pts;
+    int brightest = 0;
+    int64_t change = 0;
+    for (size_t i = 0; i < grid.size(); i++) {
+        brightest = std::max(brightest, grid[i]);
+        change += last.empty() ? 0 : abs(grid[i] - last[i]);
+        }
+    p.black = brightest <= BLACK + 6;
+    p.change = double(change) / double(grid.size());
+    last.swap(grid);
+    pictures.push_back(p);
+    return true;
+    };
+  auto sound = [&](FramePtr f) {
+    if (f->pts == AV_NOPTS_VALUE || f->nb_samples <= 0 || f->sample_rate <= 0)
+       return true;
+    double sum = 0;
+    const int channels = FrameChannels(f.get());
+    const bool planar = av_sample_fmt_is_planar(AVSampleFormat(f->format));
+    const AVSampleFormat type = av_get_packed_sample_fmt(AVSampleFormat(f->format));
+    const int planes = planar ? channels : 1, samples = f->nb_samples * (planar ? 1 : channels);
+    for (int p = 0; p < planes; p++) {
+        for (int i = 0; i < samples; i++) {
+            double v = type == AV_SAMPLE_FMT_FLT ? ((const float *)f->extended_data[p])[i] : type == AV_SAMPLE_FMT_S16 ? ((const int16_t *)f->extended_data[p])[i] / 32768.0 : 1;
+            sum += v * v;
+            }
+        }
+    if (sqrt(sum / (double(planes) * samples)) < SILENCE) {
+       int64_t end = f->pts + f->nb_samples * SECOND / f->sample_rate;
+       if (!silence.empty() && f->pts - silence.back().end < SECOND / 50)
+          silence.back().end = end;
+       else
+          silence.push_back({ f->pts, end });
+       }
+    return true;
+    };
+  while (position < To + SECOND && demuxer.Read(packet.get())) {
+        const AVStream *stream = demuxer.Stream(packet.get());
+        if (demuxer.IsVideo(packet.get())) {
+           if (packet->dts != AV_NOPTS_VALUE)
+              position = packet->dts;
+           video.Decode(stream, packet.get(), picture, 4);
+           }
+        else {
+           if (track < 0)
+              track = packet->stream_index;
+           if (track == packet->stream_index)
+              audio.Decode(stream, packet.get(), sound);
+           }
+        }
+  video.Decode(NULL, NULL, picture);
+  int64_t best = Target;
+  double bestValue = 0.5;
+  for (size_t i = 1; i < pictures.size(); i++) {
+      const Instant &p = pictures[i], &q = pictures[i - 1];
+      // The middle of a black gap belongs to neither side:
+      bool black = q.black && !p.black;
+      bool scene = p.change > 12 && p.change > 3 * q.change;
+      if (!black && !scene && !p.black)
+         continue;
+      double value = black || p.black ? 3 : 1;
+      for (const TimeSpan &s : silence) {
+          if (s.Length() >= SECOND / 20 && p.time > s.begin - SECOND / 5 && p.time < s.end + SECOND / 5) {
+             value += 2;
+             break;
+             }
+          }
+      if (p.black)
+         value -= 0.1;
+      value -= 2.0 * llabs(p.time - Target) / std::max<int64_t>(1, To - From);
+      if (value > bestValue) {
+         bestValue = value;
+         best = p.time;
+         }
+      }
+  return best;
+}
+
+// --- FindCommercials -------------------------------------------------------
+
+static std::vector<TimeSpan> Remaining(const std::vector<TimeSpan> &Breaks, int64_t Begin, int64_t End)
+{
+  std::vector<TimeSpan> parts;
+  int64_t t = Begin;
+  for (const TimeSpan &b : Breaks) {
+      if (b.end <= t || b.begin >= End)
+         continue;
+      if (b.begin > t)
+         parts.push_back({ t, b.begin });
+      t = b.end;
+      }
+  if (t < End)
+     parts.push_back({ t, End });
+  // What remains between two breaks may be too short to be of any use:
+  parts.erase(std::remove_if(parts.begin(), parts.end(), [](const TimeSpan &p) { return p.Length() < SECOND; }), parts.end());
+  return parts;
+}
+
+bool FindCommercials(const std::string &Directory, double FramesPerSecond, const CutRequest &Request, const std::atomic<bool> &Stop,
+                     const std::function<void(double Progress)> &Progress, CutList &List, std::string &Error)
+{
+  RecordingReader reader(Directory, FramesPerSecond);
+  if (!reader.Load(Error))
+     return false;
+  const int64_t length = reader.Length();
+  List = CutList();
+  if (!Request.wholeRecording && !Request.ignoreMarks) {
+     List.parts = ReadMarks(Directory, FramesPerSecond, length);
+     if (!List.parts.empty())
+        List.method = CutMethod::marks;
+     }
+  const bool search = !Request.wholeRecording && !Request.ignoreMarks && List.parts.empty();
+  if (List.parts.empty())
+     List.parts.push_back({ 0, length });
+
+  LogoFinder finder;
+  bool logo = false;
+  if (search) {
+     for (int i = 0; i < LOGO_PICTURES; i++) {
+         if (Stop)
+            return false;
+         if (FramePtr gray = GrayPicture(reader, int64_t(length * (0.03 + 0.94 * i / LOGO_PICTURES))))
+            finder.Add(gray->data[0], gray->linesize[0]);
+         Progress(0.1 * i / LOGO_PICTURES);
+         }
+     logo = finder.Find();
+     }
+
+  int64_t step = SAMPLE_SECONDS * SECOND;
+  if (!logo)
+     step = std::max(step, length / MAX_SHAPE_PICTURES);
+  std::vector<Sample> samples;
+  double visible = 0;
+  int judged = 0;
+  for (int64_t t = 0; t < length; t += step) {
+      if (Stop)
+         return false;
+      Sample s;
+      s.time = t;
+      FramePtr gray = GrayPicture(reader, t, &s);
+      if (gray && logo) {
+         int background = 0;
+         double v = finder.Visible(gray->data[0], gray->linesize[0], background);
+         s.evidence = std::min(1.0, std::max(-1.0, (v - 0.4) * 4));
+         if (background > WHITE)
+            s.evidence *= s.evidence < 0 ? 0.1 : 1;
+         if (fabs(s.evidence) > 0.2) {
+            judged++;
+            visible += s.evidence > 0;
+            }
+         }
+      samples.push_back(s);
+      Progress(0.1 + 0.85 * t / length);
+      }
+  if (std::none_of(samples.begin(), samples.end(), [](const Sample &s) { return s.width > 0; })) {
+     Error = "there is no picture in this recording";
+     return false;
+     }
+
+  if (search) {
+     std::vector<TimeSpan> breaks;
+     if (logo && visible >= MIN_LOGO_SHARE * judged) {
+        for (auto &b : Breaks(WithoutLogo(samples))) {
+            if (Stop)
+               return false;
+            // The logo disappears at the beginning of a break or shortly before, and
+            // comes back some seconds after the programme has started again.
+            TimeSpan span = { 0, length };
+            if (b.first > 0) {
+               int64_t t = samples[b.first].time;
+               span.begin = FindCut(reader, t - 4 * SECOND, t + 12 * SECOND, t, Stop);
+               }
+            if (b.second < samples.size()) {
+               int64_t t = samples[b.second].time;
+               span.end = FindCut(reader, std::max(span.begin, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
+               }
+            if (span.Length() > 0)
+               breaks.push_back(span);
+            }
+        }
+     // What comes before and after the programme. The times are only roughly right, so
+     // rather keep too much, unless there is a break near them.
+     int64_t begin = 0, end = length;
+     const int64_t wantedBegin = Request.programmeBegin, wantedEnd = Request.programmeEnd;
+     if (wantedBegin > 0 && wantedBegin < length) {
+        begin = std::max<int64_t>(0, wantedBegin - 60 * SECOND);
+        int64_t distance = 300 * SECOND;
+        for (const TimeSpan &b : breaks) {
+            // A break that begins later belongs to the programme.
+            if (b.begin < wantedBegin + 60 * SECOND && llabs(b.end - wantedBegin) < distance) {
+               distance = llabs(b.end - wantedBegin);
+               begin = b.end;
+               }
+            }
+        }
+     if (wantedEnd > begin && wantedEnd < length) {
+        end = std::min(length, wantedEnd + 300 * SECOND);
+        for (const TimeSpan &b : breaks) {
+            if (b.begin > wantedEnd - 60 * SECOND && b.begin < end) {
+               end = b.begin;
+               break;
+               }
+            }
+        }
+     List.parts = Remaining(breaks, begin, end);
+     const int64_t expected = wantedBegin >= 0 && wantedEnd > wantedBegin ? std::min(wantedEnd, length) - wantedBegin : length;
+     if (!breaks.empty() && (List.parts.empty() || List.Length() < MIN_KEPT * std::min(expected, end - begin))) {
+        PilotLog(PLOG_INFO, "the commercials found in %s make up too much of it, so it isn't cut", Directory.c_str());
+        List.parts = { { std::max<int64_t>(0, begin), end } };
+        breaks.clear();
+        }
+     for (const TimeSpan &b : breaks)
+         List.commercials += b.begin > begin && b.end < end;
+     if (!breaks.empty())
+        List.method = CutMethod::logo;
+     }
+  else if (List.method == CutMethod::marks)
+     List.commercials = int(List.parts.size()) - 1;
+  if (!FindShape(samples, List.parts, List.shape)) {
+     Error = "there is no picture in this recording";
+     return false;
+     }
+  Progress(1);
+  return true;
+}

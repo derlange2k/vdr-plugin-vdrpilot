@@ -1,5 +1,5 @@
 /*
- * audio.c: Converting one broadcast audio track to stereo AAC
+ * audio.c: Converting one broadcast audio track to AAC or Dolby Digital
  *
  * See the README file for copyright information and how to reach the author.
  */
@@ -8,33 +8,34 @@
 #include <algorithm>
 #include "pilotconfig.h"
 
-#define TOLERANCE (AudioTrack::RATE / 10) // deviations below 100 ms are not corrected
-
 AudioTrack::AudioTrack(Output Output)
 :output(Output)
+,tolerance(RATE / 10)
 ,encoded(0)
 {
 }
 
-bool AudioTrack::Open(const std::string &EncoderName, int Kbps, int64_t Start)
+bool AudioTrack::Open(const std::string &EncoderName, int Kbps, int64_t Start, int Channels, int Tolerance)
 {
+  channels = Channels;
+  tolerance = int64_t(Tolerance) * RATE / 1000;
   const AVCodec *codec = avcodec_find_encoder_by_name(EncoderName.c_str());
   if (!codec)
      return false;
   encoder.reset(avcodec_alloc_context3(codec));
   encoder->log_level_offset = AV_LOG_INFO - AV_LOG_ERROR; // errors only
   encoder->sample_rate = RATE;
-  encoder->sample_fmt = EncoderName == "aac" ? AV_SAMPLE_FMT_FLTP : AV_SAMPLE_FMT_S16;
+  encoder->sample_fmt = EncoderName == "libfdk_aac" ? AV_SAMPLE_FMT_S16 : AV_SAMPLE_FMT_FLTP;
   encoder->bit_rate = Kbps * 1000;
   encoder->time_base = AVRational{ 1, RATE };
-  SetStereo(encoder.get());
+  SetChannels(encoder.get(), channels);
   int r = avcodec_open2(encoder.get(), codec, NULL);
   if (r < 0) {
      PilotLog(PLOG_ERROR, "can't open audio encoder %s: %s", EncoderName.c_str(), AvError(r).c_str());
      encoder.reset();
      return false;
      }
-  fifo.reset(av_audio_fifo_alloc(encoder->sample_fmt, 2, RATE));
+  fifo.reset(av_audio_fifo_alloc(encoder->sample_fmt, channels, RATE));
   encoded = av_rescale(Start, RATE, 90000);
   return fifo != nullptr;
 }
@@ -46,10 +47,10 @@ bool AudioTrack::AddSilence(int64_t Samples)
         f->nb_samples = int(std::min<int64_t>(Samples, RATE / 10));
         f->format = encoder->sample_fmt;
         f->sample_rate = RATE;
-        SetStereo(f.get());
+        SetChannels(f.get(), channels);
         if (av_frame_get_buffer(f.get(), 0) < 0)
            return false;
-        av_samples_set_silence(f->extended_data, 0, f->nb_samples, 2, encoder->sample_fmt);
+        av_samples_set_silence(f->extended_data, 0, f->nb_samples, channels, encoder->sample_fmt);
         if (av_audio_fifo_write(fifo.get(), (void **)f->extended_data, f->nb_samples) < f->nb_samples)
            return false;
         Samples -= f->nb_samples;
@@ -65,7 +66,7 @@ bool AudioTrack::Push(const AVFrame *Frame)
      return true;
   if (!resampler || Frame->sample_rate != inRate || Frame->format != inFormat || FrameChannels(Frame) != inChannels) {
      // Happens when a film with Dolby Digital 5.1 follows a stereo programme.
-     resampler.reset(NewStereoResampler(Frame, encoder->sample_fmt, RATE));
+     resampler.reset(NewResampler(Frame, encoder->sample_fmt, RATE, channels));
      if (!resampler)
         return true; // skip formats we can't handle, the gap will be filled with silence
      inRate = Frame->sample_rate;
@@ -74,9 +75,9 @@ bool AudioTrack::Push(const AVFrame *Frame)
      }
   if (Frame->pts != AV_NOPTS_VALUE) {
      int64_t diff = av_rescale(Frame->pts, RATE, 90000) - swr_get_delay(resampler.get(), RATE) - End();
-     if (diff < -TOLERANCE)
+     if (diff < -tolerance)
         return true; // this time span has already been covered
-     if (diff > TOLERANCE && !AddSilence(diff))
+     if (diff > tolerance && !AddSilence(diff))
         return false;
      }
   int max = swr_get_out_samples(resampler.get(), Frame->nb_samples);
@@ -84,7 +85,7 @@ bool AudioTrack::Push(const AVFrame *Frame)
   f->nb_samples = std::max(max, 1);
   f->format = encoder->sample_fmt;
   f->sample_rate = RATE;
-  SetStereo(f.get());
+  SetChannels(f.get(), channels);
   if (av_frame_get_buffer(f.get(), 0) < 0)
      return false;
   int n = swr_convert(resampler.get(), f->extended_data, f->nb_samples, (const uint8_t **)Frame->extended_data, Frame->nb_samples);
@@ -110,7 +111,7 @@ bool AudioTrack::Encode(void)
         f->nb_samples = size;
         f->format = encoder->sample_fmt;
         f->sample_rate = RATE;
-        SetStereo(f.get());
+        SetChannels(f.get(), channels);
         if (av_frame_get_buffer(f.get(), 0) < 0 || av_audio_fifo_read(fifo.get(), (void **)f->extended_data, size) < size)
            return false;
         f->pts = encoded;
