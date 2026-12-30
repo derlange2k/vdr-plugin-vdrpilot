@@ -187,7 +187,7 @@ function exportCard(item) {
       item.progress !== undefined && h('span', null, i18n.percent(item.progress)),
       iconButton(label, 'close', () => store.removeExport(item), '', { 'data-key': 'export-close' })),
     item.progress !== undefined && progressBar(item.progress),
-    [item.remaining && t('noch %@', i18n.duration(Math.max(item.remaining, 60))), cut, item.file?.split('/').pop(), item.size && i18n.bytes(item.size), item.message]
+    [item.remaining && t('noch %@', i18n.duration(Math.max(item.remaining, 60))), cut, item.file?.split('/').pop(), item.size && i18n.gigabytes(item.size), item.message]
       .filter(Boolean).map((text) => h('p', null, text)));
 }
 
@@ -420,6 +420,7 @@ export function recordingScreen(number) {
             info?.channelName && chip(info.channelName, 'tv'),
             chip(i18n.dateAndTime(recording.date), 'calendar'),
             recording.length && chip(`${recording.length} h`, 'clock'),
+            info?.size && chip(i18n.gigabytes(info.size), 'disk'),
             format && chip(`${format.name} · ${format.pixels}`, 'size'),
             recording.hasDolby && chip('Dolby Digital', 'waveform'),
             recording.isCut && chip(t('Geschnitten'), 'scissors'),

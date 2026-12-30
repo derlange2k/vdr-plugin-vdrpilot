@@ -1368,6 +1368,8 @@ ApiReply cVdrApi::Recording(int Id)
   const cRecordingInfo *Info = Recording->Info();
   cJson j = RecordingJson(Recording);
   AddFormat(j, Recording);
+  if (const int Size = std::max(0, Recording->FileSizeMB())) // VDR remembers it
+     j.Add("size", Size * 1048576LL);
   return Reply(j.Add("channelName", Info->ChannelName())
                 .Add("title", Info->Title())
                 .Add("shortText", Info->ShortText())

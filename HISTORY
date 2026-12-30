@@ -233,3 +233,8 @@ VDR Plugin 'vdrpilot' Revision History
   Before, the files could become larger than the recording itself.
 - /api/recordings/<id>/export has the new parameter "quality".
 - The syslog shows the recording's bit rate and the limit.
+
+2026-12-30: Version 0.27.1
+
+- The web app shows the size of a recording in its details. /api/recordings/<id> has
+  the new field "size".

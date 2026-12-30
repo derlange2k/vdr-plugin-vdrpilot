@@ -461,7 +461,7 @@ done.
   POST   /api/timers/<id>?newStart=&newStop=&title=&days=&active=
   DELETE /api/timers/<id>
   GET    /api/recordings                Recordings ("name" with ~ for folders)
-  GET    /api/recordings/<id>           Also channel and description
+  GET    /api/recordings/<id>           Also channel, description and size
   DELETE /api/recordings/<id>
   POST   /api/recordings/<id>/play      Optional ?from=begin
   POST   /api/recordings/<id>/export    Export without commercials as MKV. Optional:

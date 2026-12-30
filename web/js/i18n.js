@@ -95,6 +95,9 @@ export function withUnit(value, unit, style = 'short', digits = 0) {
   }
 }
 
+/** The size of a recording, always in GB and also with 1000. */
+export const gigabytes = (value) => withUnit(value / 1e9, 'gigabyte', 'short', value < 1e8 ? 2 : 1);
+
 /** In TB, small amounts in GB, with 1000 as on the box of a disk. */
 export function bytes(value) {
   const isSmall = value < 1e11;

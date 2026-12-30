@@ -586,6 +586,7 @@ One [Recording](#recording) with these additional fields:
 | `title` | string, optional | Title from the programme guide |
 | `shortText` | string, optional | Subtitle |
 | `description` | string, optional | Complete description |
+| `size` | number, optional | Size of all files of the recording in bytes, accurate to 1 MB. Missing if unknown. (0.27.1) |
 
 Errors: `404 unknown_recording`
 

@@ -265,7 +265,7 @@ export const vdr = {
   },
   async recordingInfo(r) {
     const info = await get(`/api/recordings/${r.id}`);
-    return { channelName: info.channelName, shortText: info.shortText, description: info.description, format: format(info) };
+    return { channelName: info.channelName, shortText: info.shortText, description: info.description, format: format(info), size: info.size };
   },
   /**
    * A picture of the recording, undefined if there is none. Without a position the plugin chooses

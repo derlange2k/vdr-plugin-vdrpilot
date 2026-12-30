@@ -333,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
             if not recording:
                 return self.error(404, "unknown_recording")
             if get:
-                return self.send({**recording, "channelName": "Das Erste HD", "title": "Titel", "shortText": "Kurztext",
+                return self.send({**recording, **({} if vdr.old else {"size": 7825522688}), "channelName": "Das Erste HD", "title": "Titel", "shortText": "Kurztext",
                                   "description": "Kommissar Thiel ermittelt.\nEin Fall, der Münster in Atem hält."})
             if str(recording["start"]) != args.get("start"):
                 return self.error(409, "changed")
