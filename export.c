@@ -3,7 +3,8 @@
  *
  * See the README file for copyright information and how to reach the author.
  *
- * The format: x264 with CRF 19 at 25 pictures per second, square pixels, Dolby Digital sound.
+ * The format: x264 at 25 pictures per second, square pixels, Dolby Digital sound. The quality
+ * is constant, but the bit rate is limited to a part of what the broadcast has.
  */
 
 #include "export.h"
@@ -31,11 +32,52 @@
 #include "session.h"
 
 #define SECOND 90000LL
-#define CRF "19"
 #define MAX_JOBS 50
 #define MAX_TRACKS 2           // one for each language
 #define MAX_NAME 180           // bytes
 #define SOUND_DELAY (3 * SECOND) // how much later than the picture its sound may be received
+
+// --- Quality ---------------------------------------------------------------
+
+struct QualitySettings {
+  const char *name;
+  const char *crf;      // no decimal point, because of the locale
+  int percent;          // highest bit rate compared to a broadcast in H.264
+  const char *deblock;
+  };
+
+// Broadcasts have a far lower bit rate than for instance a Blu-ray. A better quality than
+// theirs is impossible, the encoder would only preserve their artefacts at great expense.
+static const QualitySettings Qualities[] = {
+  { "low",    "26", 40, "0,0" },
+  { "medium", "23", 60, "0,0" },
+  { "high",   "20", 85, "-1,-1" },
+  };
+
+static const QualitySettings &Settings(ExportQuality Quality) { return Qualities[int(Quality)]; }
+
+bool ParseExportQuality(const std::string &Name, ExportQuality &Quality)
+{
+  if (Name.empty())
+     return true;
+  for (ExportQuality q : { ExportQuality::low, ExportQuality::medium, ExportQuality::high }) {
+      if (Name == Settings(q).name) {
+         Quality = q;
+         return true;
+         }
+      }
+  return false;
+}
+
+// The highest bit rate for the result, or 0 if the one of the recording is unknown.
+static int64_t MaxBitRate(ExportQuality Quality, int64_t Source, AVCodecID Codec, int Height)
+{
+  // How much H.264 needs for the same quality:
+  int percent = Codec == AV_CODEC_ID_MPEG2VIDEO ? 60 : Codec == AV_CODEC_ID_HEVC ? 130 : 100;
+  if (Height > 1440)
+     percent = percent * 2 / 5; // UHD, only a quarter of the pixels remains
+  return Source > 0 ? std::max<int64_t>(400000, Source * percent / 100 * Settings(Quality).percent / 100) : 0;
+}
 
 // --- ExportName ------------------------------------------------------------
 
@@ -322,6 +364,8 @@ struct OutputFormat {
   bool fullScreen;
   AVRational fps;
   AVColorSpace colorspace;
+  ExportQuality quality;
+  int64_t maxBitRate; // 0 if only the level limits it
 };
 
 static double PixelAspect(int Width, int Height, AVRational Sar)
@@ -441,14 +485,19 @@ int PictureEncoder::Start(void)
   // What the level allows for High Profile:
   c->rc_max_rate = hd ? 62500000 : 17500000;
   c->rc_buffer_size = hd ? 78125000 : 17500000;
+  if (format.maxBitRate > 0) {
+     // A large buffer, so that difficult scenes may still have more than others:
+     c->rc_max_rate = std::min<int64_t>(c->rc_max_rate, format.maxBitRate);
+     c->rc_buffer_size = int(std::min<int64_t>(c->rc_buffer_size, 5 * c->rc_max_rate));
+     }
   // Directly, because newer versions of FFmpeg confuse some of them with their own options:
   av_opt_set(c->priv_data, "preset", "slow", 0);
-  av_opt_set(c->priv_data, "crf", CRF, 0);
+  av_opt_set(c->priv_data, "crf", Settings(format.quality).crf, 0);
   av_opt_set(c->priv_data, "profile", "high", 0);
   // Without a decimal point, which x264 rejects if the locale uses a comma:
   av_opt_set(c->priv_data, "level", hd ? "41" : "31", 0);
   if (hd)
-     av_opt_set(c->priv_data, "x264-params", format.height > 864 ? "ref=4:bframes=3:me=umh:no-fast-pskip=1:deblock=-3,-3" : "ref=5:bframes=3:me=umh:no-fast-pskip=1:deblock=-3,-3", 0);
+     av_opt_set(c->priv_data, "x264-params", ((format.height > 864 ? "ref=4" : "ref=5") + std::string(":bframes=3:me=umh:deblock=") + Settings(format.quality).deblock).c_str(), 0);
   return avcodec_open2(c, codec, NULL);
 }
 
@@ -839,12 +888,52 @@ struct OutputTrack {
   int64_t received = 0;  // time in the recording
 };
 
+// Bits per second of the picture, measured at some positions of the parts. 0 if unknown.
+static int64_t VideoBitRate(RecordingDemuxer &Demuxer, const CutList &List, const std::atomic<bool> &Stop)
+{
+  const int positions = 12;
+  const int64_t duration = 10 * SECOND;
+  int64_t bytes = 0, time = 0;
+  PacketPtr packet(av_packet_alloc());
+  for (int i = 0; i < positions && !Stop; i++) {
+      int64_t position = List.Length() * (2 * i + 1) / (2 * positions);
+      for (const TimeSpan &p : List.parts) {
+          if (position < p.Length()) {
+             position += p.begin;
+             break;
+             }
+          position -= p.Length();
+          }
+      std::string error;
+      if (!Demuxer.Open(position, error))
+         continue;
+      // Only complete groups of pictures, because the independent ones are much larger:
+      int64_t begin = AV_NOPTS_VALUE, sum = 0;
+      while (Demuxer.Read(packet.get())) {
+            if (!Demuxer.IsVideo(packet.get()))
+               continue;
+            if ((packet->flags & AV_PKT_FLAG_KEY) && packet->dts != AV_NOPTS_VALUE) {
+               if (begin == AV_NOPTS_VALUE)
+                  begin = packet->dts;
+               else if (packet->dts - begin >= duration) {
+                  bytes += sum;
+                  time += packet->dts - begin;
+                  break;
+                  }
+               }
+            sum += packet->size;
+            }
+      }
+  return time > 0 ? av_rescale(bytes * 8, SECOND, time) : 0;
+}
+
 bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
 {
   RecordingReader reader(Job.request.directory, Job.request.framesPerSecond);
   if (!reader.Load(Error))
      return false;
   RecordingDemuxer demuxer(reader, Job.stop);
+  const int64_t sourceBitRate = VideoBitRate(demuxer, List, Job.stop);
 
   // Look at the tracks in the middle of the longest part, where all of them are present:
   const TimeSpan &longest = *std::max_element(List.parts.begin(), List.parts.end(), [](const TimeSpan &a, const TimeSpan &b) { return a.Length() < b.Length(); });
@@ -861,7 +950,14 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
       }
 
   PictureShape shape = List.shape;
-  const OutputFormat format = SelectFormat(shape, Job.request.framesPerSecond);
+  OutputFormat format = SelectFormat(shape, Job.request.framesPerSecond);
+  format.quality = Job.request.quality;
+  AVCodecID codec = AV_CODEC_ID_NONE;
+  for (unsigned i = 0; i < demuxer.Input()->nb_streams && codec == AV_CODEC_ID_NONE; i++) {
+      if (demuxer.Input()->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
+         codec = demuxer.Input()->streams[i]->codecpar->codec_id;
+      }
+  format.maxBitRate = MaxBitRate(format.quality, sourceBitRate, codec, shape.height);
   ExportName name;
   name.title = Job.request.title;
   name.shortText = Job.request.shortText;
@@ -915,11 +1011,12 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   for (unsigned i = 0; i < demuxer.Input()->nb_streams; i++) {
       const AVCodecParameters *p = demuxer.Input()->streams[i]->codecpar;
       if (p->codec_type == AVMEDIA_TYPE_VIDEO)
-         PilotLog(PLOG_INFO, "export: video %s %dx%d, pixel aspect %d:%d, %s pictures per second, black bars left %s %%, top %s %%, right %s %%, bottom %s %%", avcodec_get_name(p->codec_id),
-                  shape.width, shape.height, shape.sar.num, shape.sar.den, Decimal(Job.request.framesPerSecond, 2).c_str(),
+         PilotLog(PLOG_INFO, "export: video %s %dx%d, %lld kbit/s, pixel aspect %d:%d, %s pictures per second, black bars left %s %%, top %s %%, right %s %%, bottom %s %%", avcodec_get_name(p->codec_id),
+                  shape.width, shape.height, (long long)(sourceBitRate / 1000), shape.sar.num, shape.sar.den, Decimal(Job.request.framesPerSecond, 2).c_str(),
                   Decimal(100 * List.shape.left, 1).c_str(), Decimal(100 * List.shape.top, 1).c_str(), Decimal(100 * List.shape.right, 1).c_str(), Decimal(100 * List.shape.bottom, 1).c_str());
       }
-  PilotLog(PLOG_INFO, "export: -> libx264 %dx%d, %d/%d pictures per second, preset slow, CRF " CRF ", High Profile, level %s", format.width, format.height, format.fps.num, format.fps.den, format.release >= 720 ? "4.1" : "3.1");
+  PilotLog(PLOG_INFO, "export: -> libx264 %dx%d, %d/%d pictures per second, preset slow, quality %s: CRF %s, at most %lld kbit/s, High Profile, level %s", format.width, format.height, format.fps.num, format.fps.den,
+           Settings(format.quality).name, Settings(format.quality).crf, (long long)(pictures.Encoder()->rc_max_rate / 1000), format.release >= 720 ? "4.1" : "3.1");
   for (auto &t : tracks)
       PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
                t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");

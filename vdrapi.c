@@ -1616,6 +1616,8 @@ ApiReply cVdrApi::Play(int Id, const ApiRequest &Request)
 ApiReply cVdrApi::Export(int Id, const ApiRequest &Request)
 {
   ExportRequest r;
+  if (!ParseExportQuality(Request.Arg("quality"), r.quality))
+     return ApiReply::Error(400, "bad_quality", "the quality must be low, medium or high");
   {
     LOCK_RECORDINGS_READ;
     const cRecording *Recording = Recordings->GetById(Id);

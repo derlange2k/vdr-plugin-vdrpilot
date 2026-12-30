@@ -225,3 +225,11 @@ VDR Plugin 'vdrpilot' Revision History
   comma.
 - The syslog tells more about exports: commercials, picture and sound, settings of the
   filters and of x264, progress and result. Errors include the messages of FFmpeg.
+
+2026-12-30: Version 0.27.0
+
+- Exports have three levels of quality, which can be chosen in the settings of the web app:
+  low, medium (default) and high. The bit rate is now limited to a part of the recording's.
+  Before, the files could become larger than the recording itself.
+- /api/recordings/<id>/export has the new parameter "quality".
+- The syslog shows the recording's bit rate and the limit.

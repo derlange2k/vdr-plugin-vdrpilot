@@ -77,6 +77,8 @@ function remote() {
 function recordings() {
   return {
     element: screen(t('Aufnahmen'), group(t('Export als MKV'),
+      [row(t('Qualität'), select([['low', t('Niedrig')], ['medium', t('Mittel')], ['high', t('Qualität: Hoch')]], settings.exportQuality, (value) => store.set('exportQuality', value)))],
+      t('Eine Sendung hat eine viel niedrigere Bitrate als eine Blu-ray. Deshalb begrenzt der VDR die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf 40 %, mittel auf 60 % und hoch auf 85 %. Das braucht das Plugin vdrpilot ab Version 0.27.')), group(undefined,
       [toggle(t('Werbung entfernen'), settings.removesCommercials, (on) => store.set('removesCommercials', on))],
       t('Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die MKV-Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.'))),
   };

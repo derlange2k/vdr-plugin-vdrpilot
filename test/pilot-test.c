@@ -138,7 +138,7 @@ static bool TestMenu(OsdImage &Osd)
   return true;
 }
 
-static int Export(const RecordingFiles &Files, const std::string &Directory, const std::string &Title)
+static int Export(const RecordingFiles &Files, const std::string &Directory, const std::string &Title, const std::string &Quality)
 {
   Exporter exporter;
   exporter.SetDirectory(Directory);
@@ -147,6 +147,10 @@ static int Export(const RecordingFiles &Files, const std::string &Directory, con
   request.framesPerSecond = Files.framesPerSecond > 0 ? Files.framesPerSecond : 25;
   request.start = time(NULL);
   request.title = Title;
+  if (!ParseExportQuality(Quality, request.quality)) {
+     fprintf(stderr, "unknown quality\n");
+     return 2;
+     }
   std::string code, error;
   if (exporter.Add(request, code, error).empty()) {
      fprintf(stderr, "%s\n", error.c_str());
@@ -168,9 +172,9 @@ int main(int argc, char *argv[])
   PilotConfig config;
   FileFactory factory;
   TestApi api;
-  std::string web, host, target, title = "Test";
+  std::string web, host, target, title = "Test", quality;
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:q:")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -184,6 +188,7 @@ int main(int argc, char *argv[])
           case 'H': host = optarg; break;
           case 'E': target = optarg; break;
           case 'T': title = optarg; break;
+          case 'q': quality = optarg; break;
           case 't': TeletextPid = strtol(optarg, NULL, 0); break;
           case 'm': ShowMenu = true; break;
           case 'l': LoseCount = atoi(optarg); break;
@@ -196,7 +201,7 @@ int main(int argc, char *argv[])
   signal(SIGUSR1, [](int) { CurrentChannel = CurrentChannel % NumFiles + 1; });
   signal(SIGTERM, [](int) { Quit = 1; });
   if (!target.empty())
-     return Export(api.files, target, title);
+     return Export(api.files, target, title, quality);
   SessionManager manager(factory);
   manager.SetConfig(config);
   if (!manager.Codecs()->Usable())

@@ -309,8 +309,8 @@ export const vdr = {
   }),
 
   /** Without commercials, runs in the background (plugin 0.26). */
-  startExport: (r, removesCommercials) => since('0.26', t('Für den Export braucht der VDR das Plugin vdrpilot ab Version 0.26.'),
-    () => load(`/api/recordings/${r.id}/export`, { method: 'POST', query: { start: seconds(r.date), ...(!removesCommercials && { cut: 0 }) } })),
+  startExport: (r, removesCommercials, quality) => since('0.26', t('Für den Export braucht der VDR das Plugin vdrpilot ab Version 0.26.'),
+    () => load(`/api/recordings/${r.id}/export`, { method: 'POST', query: { start: seconds(r.date), quality, ...(!removesCommercials && { cut: 0 }) } })),
   exports: async () => (await get('/api/exports')).exports,
   removeExport: (number) => load(`/api/exports/${number}`, { method: 'DELETE' }),
 

@@ -340,6 +340,8 @@ class Handler(BaseHTTPRequestHandler):
             if post and path[2:] == ["play"]:
                 return self.send({})
             if post and path[2:] == ["export"] and not vdr.old:
+                if args.get("quality", "medium") not in ("low", "medium", "high"):
+                    return self.error(400, "bad_quality")
                 if number == 5:
                     return self.error(409, "in_use_timer")
                 for export in vdr.exports:

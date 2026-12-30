@@ -6,7 +6,8 @@ export const language = navigator.languages.map((l) => l.slice(0, 2).toLowerCase
 /** The browser's own variant of the language, e.g. en-GB, for dates and times. */
 export const locale = navigator.languages.find((l) => l.slice(0, 2).toLowerCase() === language) ?? language;
 
-let texts = {};
+// "Hoch" is already the key of the remote control.
+let texts = { 'Qualität: Hoch': 'Hoch' };
 
 export async function loadTexts() {
   document.documentElement.lang = language;

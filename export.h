@@ -18,6 +18,11 @@
 #include <time.h>
 #include "cutlist.h"
 
+enum class ExportQuality { low, medium, high };
+
+// Returns false if there is no such quality. An empty name leaves it as it is.
+bool ParseExportQuality(const std::string &Name, ExportQuality &Quality);
+
 struct ExportRequest {
   int id = 0;                   // of the recording, only passed on to the clients
   std::string directory;        // of the recording
@@ -27,6 +32,7 @@ struct ExportRequest {
   std::string shortText;
   std::string description;
   CutRequest cut;
+  ExportQuality quality = ExportQuality::medium;
 };
 
 // The name of the file without its extension, for instance

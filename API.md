@@ -621,11 +621,12 @@ Errors: `404 unknown_recording`, `409 changed`
 | Parameter | Description |
 |---|---|
 | `cut` | Optional. `0` keeps the whole recording: commercials aren't searched for, and editing marks don't count. |
+| `quality` | Optional, since 0.27.0. `low`, `medium` (default) or `high`, see the README. Older versions ignore it and create larger files. |
 | `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
 
 The reply is an [export](#get-apiexports). If this recording is already being exported or waiting, it is the existing one.
 
-Errors: `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
+Errors: `400 bad_quality`, `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
 
 ### GET /api/exports
 

@@ -252,9 +252,22 @@ This isn't perfect: channels that show their logo during commercials can't be cu
 this way, and trailers with the logo may remain. So have a look at the result before
 you delete the recording.
 
+The quality can be chosen in the settings of the app and the web app. A broadcast has a far
+lower bit rate than a Blu-ray, and the result can't look better than the recording. So the
+bit rate is not only determined by the picture (CRF), but also limited to a part of the
+recording's, which is measured before:
+
+  Low       CRF 26, at most 40 % of the recording's bit rate
+  Medium    CRF 23, at most 60 % (default)
+  High      CRF 20, at most 85 %
+
+This applies to H.264. MPEG-2, as used by SD channels, needs more data for the same
+quality, so only 60 % of these values are allowed then, and 130 % for HEVC. It is 40 % of
+that for UHD, which becomes 1080 lines.
+
 The format of the files:
 
-  Video     x264, High Profile, CRF 19, preset slow, 25 pictures per second (24 and 30
+  Video     x264, High Profile, preset slow, 25 pictures per second (24 and 30
             stay as they are), deinterlaced
             1080 lines: only black bars are removed, level 4.1
             720 lines:  not cropped or scaled, level 4.1
@@ -453,6 +466,7 @@ done.
   POST   /api/recordings/<id>/play      Optional ?from=begin
   POST   /api/recordings/<id>/export    Export without commercials as MKV. Optional:
                                         ?cut=0 (keep everything)
+                                        &quality=low|medium|high
   GET    /api/exports                   State of the exports
   DELETE /api/exports/<export>          Cancel an export
   POST   /api/key/<key>                 Like SVDRP's HITK, e.g. Up or Volume+
@@ -476,7 +490,7 @@ itself (setup "DVB/Update channels"), it still does so after they have been edit
 VDR assigns new ids when it is restarted. DELETE, play and export therefore
 accept an optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
-More errors: 400 bad_timer, bad_time, bad_text, bad_channel, bad_group, bad_position,
+More errors: 400 bad_timer, bad_quality, bad_time, bad_text, bad_channel, bad_group, bad_position,
 bad_line, no_channels, 409 duplicate_channel, channel_used, last_channel, 500 no_backup,
 413 bad_body, 404 unknown_key, unknown_timer,
 unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,
