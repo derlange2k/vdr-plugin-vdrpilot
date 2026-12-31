@@ -315,3 +315,7 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Exports: if the sound changes between Dolby Digital 5.1 and stereo near a commercial
   break, it is cut there. Before, some seconds of the channel's trailers could remain.
+
+2026-12-31: Version 0.33.1
+
+- Fixed a compile error in cutlist.c.

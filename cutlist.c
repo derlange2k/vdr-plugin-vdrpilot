@@ -474,7 +474,7 @@ static int64_t FindSoundChange(RecordingReader &Reader, int64_t Time, bool Begin
   // The logo may already be gone or not be back yet while the programme is running, but
   // trailers with the logo take longer.
   const int64_t first = Time - (Begin ? 30 : 15) * SECOND, last = Time + (Begin ? 12 : 30) * SECOND;
-  const int64_t from = std::max<int64_t>(0, first - 10 * SECOND), to = std::min(Length, last + 10 * SECOND);
+  const int64_t from = std::max<int64_t>(0, first - 10 * SECOND), to = std::min<int64_t>(Length, last + 10 * SECOND);
   const std::vector<TimeSpan> spans = Surround(Reader, from, to, Stop);
   if (spans.empty())
      return -1;
