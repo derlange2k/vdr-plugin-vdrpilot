@@ -423,6 +423,23 @@ static double PixelAspect(int Width, int Height, AVRational Sar)
   return sar;
 }
 
+// The exact frame rate of the recording, which only knows it as a decimal number.
+static AVRational FrameRate(double FramesPerSecond)
+{
+  static const AVRational Rates[] = { { 24000, 1001 }, { 24, 1 }, { 25, 1 }, { 30000, 1001 }, { 30, 1 }, { 50, 1 }, { 60000, 1001 }, { 60, 1 } };
+  if (!(FramesPerSecond > 0))
+     return AVRational{ 25, 1 };
+  AVRational best = Rates[0];
+  for (const AVRational &r : Rates) {
+      if (fabs(av_q2d(r) - FramesPerSecond) < fabs(av_q2d(best) - FramesPerSecond))
+         best = r;
+      }
+  return fabs(av_q2d(best) - FramesPerSecond) < 0.3 ? best : av_d2q(FramesPerSecond, 1001);
+}
+
+// More than the 24 to 30 pictures per second of films and interlaced broadcasts?
+static bool HighFrameRate(AVRational Fps) { return av_q2d(Fps) > 31; }
+
 // Supports tells whether the encoder accepts such pictures.
 static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond, const AVCodecParameters *Video, ExportCodec Codec, const std::function<bool(AVPixelFormat Pixels)> &Supports)
 {
@@ -460,8 +477,7 @@ static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond, co
      f.width = int(ceil((w - 1) / 8)) * 8; // rather some pixels of the bars than a part of the picture missing
      f.height = int(ceil((h - 1) / 8)) * 8;
      }
-  const double fps = FramesPerSecond > 0 ? FramesPerSecond : 25;
-  f.fps = fabs(fps - 24) < 0.1 ? AVRational{ 24000, 1001 } : fabs(fps - 30) < 0.5 || fabs(fps - 60) < 1 ? AVRational{ 30000, 1001 } : AVRational{ 25, 1 };
+  f.fps = FrameRate(FramesPerSecond);
   f.colorspace = factor > 1 || (Shape.colorspace == AVCOL_SPC_UNSPECIFIED && f.release >= 720) ? AVCOL_SPC_BT709 : Shape.colorspace;
   if (!f.sourceColors && f.colorspace == AVCOL_SPC_BT709) {
      f.primaries = AVCOL_PRI_BT709;
@@ -598,15 +614,24 @@ void PictureEncoder::SetX264(AVCodecContext *c) const
   av_opt_set(c->priv_data, "crf", Settings(format.quality).crf, 0);
   av_opt_set(c->priv_data, "profile", "high", 0);
   // Without a decimal point, which x264 rejects if the locale uses a comma:
-  av_opt_set(c->priv_data, "level", hd ? "41" : "31", 0);
+  av_opt_set(c->priv_data, "level", !hd ? "31" : format.release >= 1080 && HighFrameRate(format.fps) ? "42" : "41", 0);
   if (hd)
      av_opt_set(c->priv_data, "x264-params", ((format.height > 864 ? "ref=4" : "ref=5") + std::string(":bframes=3:me=umh:deblock=") + Settings(format.quality).deblock).c_str(), 0);
 }
 
+// What the levels 5, 4 and 3 of H.265 allow in the Main tier, or 5.1, 4.1 and 3.1 with more
+// than 30 pictures per second.
+static int MaxRateH265(const OutputFormat &Format)
+{
+  if (HighFrameRate(Format.fps))
+     return Format.release > 1080 ? 40000000 : Format.release >= 720 ? 20000000 : 10000000;
+  return Format.release > 1080 ? 25000000 : Format.release >= 720 ? 12000000 : 6000000;
+}
+
 void PictureEncoder::SetX265(AVCodecContext *c) const
 {
-  // What the levels 5, 4 and 3 allow in the Main tier. x265 finds out the level by itself.
-  c->rc_max_rate = c->rc_buffer_size = format.release > 1080 ? 25000000 : format.release >= 720 ? 12000000 : 6000000;
+  // x265 finds out the level by itself.
+  c->rc_max_rate = c->rc_buffer_size = MaxRateH265(format);
   // The slower presets would take days for UHD:
   av_opt_set(c->priv_data, "preset", "medium", 0);
   av_opt_set(c->priv_data, "crf", Settings(format.quality).crf265, 0);
@@ -628,7 +653,7 @@ int PictureEncoder::SetHardware(AVCodecContext *c)
   // No global header is requested, because some drivers write other parameter sets into the
   // pictures than FFmpeg does into the header. See ExportEncoder::header.
   const bool hd = format.release >= 720;
-  const int64_t most = format.codec == ExportCodec::h265 ? (format.release > 1080 ? 25000000 : hd ? 12000000 : 6000000) : hd ? 62500000 : 17500000;
+  const int64_t most = format.codec == ExportCodec::h265 ? MaxRateH265(format) : hd ? 62500000 : 17500000;
   c->bit_rate = std::min<int64_t>(format.maxBitRate, most * 2 / 3);
   c->rc_max_rate = c->bit_rate * 3 / 2;
   c->rc_buffer_size = int(2 * c->rc_max_rate);
@@ -729,7 +754,7 @@ bool PictureEncoder::BuildGraph(const AVFrame *Frame)
 #endif
   if (height != 720 && height <= 1440) { // these are always progressive
      // Films are often broadcast as interlaced, although they aren't:
-     if (avfilter_get_by_name("idet"))
+     if (!HighFrameRate(format.fps) && avfilter_get_by_name("idet"))
         d += ",idet";
      d += ",yadif=mode=send_frame:deint=interlaced";
      }
@@ -904,8 +929,8 @@ bool PictureEncoder::PushWaiting(void)
 bool PictureEncoder::Push(FramePtr Frame)
 {
   if (Frame->hw_frames_ctx) {
-     // Copying takes time, so leave out the pictures the filter 'fps' would drop anyway. It
-     // takes the last one of those with the same number.
+     // Copying takes time, so leave out the pictures the filter 'fps' would drop anyway after
+     // reception errors. It takes the last one of those with the same number.
      const int64_t number = av_rescale(Frame->pts, format.fps.num, SECOND * format.fps.den);
      if (waiting && number != waitingNumber && !PushWaiting())
         return false;
@@ -1125,7 +1150,7 @@ static OutputFormat TestFormat(ExportCodec Codec, AVPixelFormat Pixels, int Line
   f.width = Lines * 16 / 9;
   f.height = f.release = Lines;
   f.fullScreen = false;
-  f.fps = AVRational{ 25, 1 };
+  f.fps = AVRational{ 50, 1 }; // the most a broadcast may have in Europe
   f.colorspace = AVCOL_SPC_BT709;
   f.quality = ExportQuality::medium;
   f.maxBitRate = 3000000;
@@ -1455,7 +1480,7 @@ static std::shared_ptr<AVBufferRef> DecodingDevice(const ExportEncoder &Encoder)
 
 // Some pictures from the given position, reduced to a few rows. Returns the time it took, or
 // 0 if the device didn't do it.
-static double DecodeSamples(RecordingReader &Reader, int64_t Position, const std::shared_ptr<AVBufferRef> &Device, int Step, const std::atomic<bool> &Stop, std::map<int64_t, std::vector<uint16_t>> &Samples)
+static double DecodeSamples(RecordingReader &Reader, int64_t Position, const std::shared_ptr<AVBufferRef> &Device, const std::atomic<bool> &Stop, std::map<int64_t, std::vector<uint16_t>> &Samples)
 {
   RecordingDemuxer demuxer(Reader, Stop);
   std::string error;
@@ -1467,21 +1492,20 @@ static double DecodeSamples(RecordingReader &Reader, int64_t Position, const std
   bool ok = true;
   const auto begin = std::chrono::steady_clock::now();
   auto picture = [&](FramePtr Frame) {
-    if (count++ % Step == 0) {
-       if (Device)
-          Frame = DownloadPicture(Frame.get());
-       const AVPixFmtDescriptor *d = Frame ? av_pix_fmt_desc_get(AVPixelFormat(Frame->format)) : NULL;
-       if (!d)
-          return ok = false;
-       std::vector<uint16_t> &s = Samples[Frame->pts];
-       for (int c = 0; c < 3; c++) {
-           const int w = c ? (Frame->width + 1) / 2 : Frame->width, h = c ? (Frame->height + 1) / 2 : Frame->height;
-           for (int i = 0; i < 4; i++) {
-               s.resize(s.size() + w);
-               av_read_image_line2(s.data() + s.size() - w, const_cast<const uint8_t **>(Frame->data), Frame->linesize, d, 0, h * (2 * i + 1) / 8, c, w, 0, 2);
-               }
-           }
-       }
+    count++;
+    if (Device)
+       Frame = DownloadPicture(Frame.get());
+    const AVPixFmtDescriptor *d = Frame ? av_pix_fmt_desc_get(AVPixelFormat(Frame->format)) : NULL;
+    if (!d)
+       return ok = false;
+    std::vector<uint16_t> &s = Samples[Frame->pts];
+    for (int c = 0; c < 3; c++) {
+        const int w = c ? (Frame->width + 1) / 2 : Frame->width, h = c ? (Frame->height + 1) / 2 : Frame->height;
+        for (int i = 0; i < 4; i++) {
+            s.resize(s.size() + w);
+            av_read_image_line2(s.data() + s.size() - w, const_cast<const uint8_t **>(Frame->data), Frame->linesize, d, 0, h * (2 * i + 1) / 8, c, w, 0, 2);
+            }
+        }
     return count < TEST_PICTURES;
     };
   while (ok && count < TEST_PICTURES && demuxer.Read(packet.get())) {
@@ -1493,17 +1517,16 @@ static double DecodeSamples(RecordingReader &Reader, int64_t Position, const std
 
 // Drivers may have bugs, so compare the results of the graphics card and the processor.
 // They have to be the same. Returns the device only if it's worth it.
-static std::shared_ptr<AVBufferRef> SelectDecoder(RecordingReader &Reader, int64_t Position, const ExportEncoder &Encoder, AVCodecID Codec, double FramesPerSecond, const std::atomic<bool> &Stop)
+static std::shared_ptr<AVBufferRef> SelectDecoder(RecordingReader &Reader, int64_t Position, const ExportEncoder &Encoder, AVCodecID Codec, const std::atomic<bool> &Stop)
 {
   if (Codec != AV_CODEC_ID_HEVC && Codec != AV_CODEC_ID_H264)
      return nullptr; // SD is no effort
   std::shared_ptr<AVBufferRef> device = DecodingDevice(Encoder);
   if (!device)
      return nullptr;
-  const int step = FramesPerSecond > 31 ? 2 : 1; // the others won't be copied
   std::map<int64_t, std::vector<uint16_t>> expected, samples;
-  const double software = DecodeSamples(Reader, Position, nullptr, step, Stop, expected);
-  const double hardware = DecodeSamples(Reader, Position, device, step, Stop, samples);
+  const double software = DecodeSamples(Reader, Position, nullptr, Stop, expected);
+  const double hardware = DecodeSamples(Reader, Position, device, Stop, samples);
   int wrong = 0;
   for (auto &s : samples) {
       auto e = expected.find(s.first);
@@ -1640,7 +1663,7 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
                t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");
   std::shared_ptr<AVBufferRef> decodingDevice;
   if (hardware)
-     decodingDevice = SelectDecoder(reader, longest.begin + longest.Length() / 2, format.encoder, video ? video->codec_id : AV_CODEC_ID_NONE, Job.request.framesPerSecond, Job.stop);
+     decodingDevice = SelectDecoder(reader, longest.begin + longest.Length() / 2, format.encoder, video ? video->codec_id : AV_CODEC_ID_NONE, Job.stop);
   PilotLog(PLOG_INFO, "export: writing to %s", partial.c_str());
 
   const time_t started = time(NULL);

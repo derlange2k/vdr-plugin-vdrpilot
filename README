@@ -301,9 +301,9 @@ video encoder in the plugin's setup, which is for streaming.
 
 The format of the files:
 
-  Video     x264, High Profile, preset slow, 25 pictures per second (24 and 30
-            stay as they are), deinterlaced
-            1080 lines: only black bars are removed, level 4.1
+  Video     x264, High Profile, preset slow, as many pictures per second as the
+            recording. Interlaced ones are deinterlaced: 1080i and 576i have 25
+            1080 lines: only black bars are removed, level 4.1 (4.2 with 50 pictures)
             720 lines:  not cropped or scaled, level 4.1
             576 lines:  without black bars, square pixels, 720 (4:3: 640) pixels wide,
                         level 3.1

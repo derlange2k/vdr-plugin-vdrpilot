@@ -286,3 +286,8 @@ VDR Plugin 'vdrpilot' Revision History
 - Exports with hardware: the graphics card also decodes recordings in H.264 and H.265, if it
   gets the same pictures as the processor and is faster. This is tested before each export.
 - The processor takes over if the graphics card stops decoding during an export.
+
+2026-12-31: Version 0.31.0
+
+- Exports keep the number of pictures per second of the recording, for example 50 with 720p
+  and UHD. They were reduced to 25 before. Interlaced recordings are still deinterlaced.
