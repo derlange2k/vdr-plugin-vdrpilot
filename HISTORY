@@ -319,3 +319,11 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-31: Version 0.33.1
 
 - Fixed a compile error in cutlist.c.
+
+2026-12-31: Version 0.34.0
+
+- Exports: if a film has black bars, commercial breaks begin where the bars disappear and
+  end where they come back, unless the sound already tells. This removes trailers next to
+  the commercials that show the channel's logo.
+- The log shows whether the sound, the black bars or the logo determined the begin and the
+  end of each break.

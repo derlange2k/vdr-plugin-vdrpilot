@@ -40,6 +40,7 @@
 #define SILENCE             0.003 // root mean square
 #define MIN_STEREO          3   // seconds without surround sound, not just an interruption
 #define MIN_SURROUND        5   // seconds with surround sound at the programme's side
+#define MIN_BARS            0.03 // of the size, narrower ones don't tell anything
 
 // --- Marks -----------------------------------------------------------------
 
@@ -162,7 +163,7 @@ static void Describe(const AVFrame *Frame, Sample &Sample)
   Sample.colorspace = Frame->colorspace;
   Luma luma(Frame);
   Sample.dark = !luma.Valid() || InnerBrightness(luma, Frame->width, Frame->height) < DARK;
-  if (!Sample.dark)
+  if (luma.Valid())
      Sample.bars = FindBars(luma, Frame->width, Frame->height);
 }
 
@@ -493,6 +494,114 @@ static int64_t FindCutAtSound(RecordingReader &Reader, int64_t Change, const std
   return FindCut(Reader, Change - SECOND * 6 / 5, Change + SECOND * 3 / 10, Change - SECOND * 3 / 10, Stop);
 }
 
+// --- Black bars ------------------------------------------------------------
+
+// If a film has black bars, the channel's trailers and commercials next to it usually
+// don't. So the bars also are more exact than the logo.
+
+enum { UNKNOWN, WITH_BARS, WITHOUT_BARS };
+
+static bool HasUsefulBars(const PictureShape &Shape)
+{
+  return std::max(std::max(Shape.left, Shape.right), std::max(Shape.top, Shape.bottom)) >= MIN_BARS;
+}
+
+// Does the picture have at least the same black bars as the film?
+static uint8_t BarState(const Bars &Bars, int Width, int Height, const PictureShape &Film)
+{
+  if (!Width || !Height)
+     return UNKNOWN;
+  if ((Bars.top >= Height / 3 && Bars.bottom >= Height / 3) || (Bars.left >= Width / 3 && Bars.right >= Width / 3))
+     return UNKNOWN; // all black
+  auto fits = [](int Bar, int Size, double Wanted) { return Wanted < MIN_BARS || Bar >= Wanted * 0.92 * Size; };
+  return fits(Bars.left, Width, Film.left) && fits(Bars.right, Width, Film.right) &&
+         fits(Bars.top, Height, Film.top) && fits(Bars.bottom, Height, Film.bottom) ? WITH_BARS : WITHOUT_BARS;
+}
+
+// Splits the list where it changes from First to the opposite, tolerating some outliers.
+// Before and After are the known states next to the change. Returns false if there is
+// no clear change, with at least Min known states at both sides.
+static bool FindChange(const std::vector<uint8_t> &States, uint8_t First, int Min, size_t &Before, size_t &After)
+{
+  int second = 0, known = 0;
+  for (uint8_t s : States) {
+      known += s != UNKNOWN;
+      second += s != UNKNOWN && s != First;
+      }
+  int best = -1, first = 0, others = 0, left = 0, right = 0;
+  size_t split = 0;
+  for (size_t i = 0; i < States.size(); i++) {
+      if (States[i] == UNKNOWN)
+         continue;
+      (States[i] == First ? first : others)++;
+      const int fit = first + second - others;
+      if (fit > best) {
+         best = fit;
+         split = i;
+         left = first + others;
+         right = known - left;
+         }
+      }
+  if (left < Min || right < Min || best * 100 < known * 85)
+     return false;
+  Before = split;
+  for (After = split + 1; States[After] == UNKNOWN; )
+      After++;
+  return States[Before] == First && States[After] != First;
+}
+
+// Finds out where the film's black bars disappear at the begin of a break, or come back at
+// its end. Index is the sample where the logo has gone or come back. Returns -1 if the
+// bars don't tell.
+static int64_t FindBarsChange(RecordingReader &Reader, const std::vector<Sample> &Samples, size_t Index, bool Begin, const PictureShape &Film, const std::atomic<bool> &Stop)
+{
+  // From the programme's side to the break's side there is one change. It may be up to 45
+  // seconds from the logo's, as trailers may show the logo.
+  const int before = (Begin ? 75 : 35) / SAMPLE_SECONDS, after = (Begin ? 35 : 75) / SAMPLE_SECONDS;
+  const size_t from = Index > size_t(before) ? Index - before : 0, to = std::min(Samples.size(), Index + after);
+  std::vector<uint8_t> states;
+  for (size_t i = from; i < to; i++)
+      states.push_back(BarState(Samples[i].bars, Samples[i].width, Samples[i].height, Film));
+  const uint8_t first = Begin ? WITH_BARS : WITHOUT_BARS;
+  size_t a, b;
+  if (!FindChange(states, first, 5, a, b))
+     return -1;
+  const int64_t time = Samples[Index].time, t1 = Samples[from + a].time, t2 = Samples[from + b].time;
+  if (t2 < time - (Begin ? 45 : 15) * SECOND || t1 > time + (Begin ? 12 : 45) * SECOND || t2 - t1 > 12 * SECOND)
+     return -1;
+  // Now look at every picture. The samples are key frames at or before their time.
+  const int64_t begin = std::max<int64_t>(0, t1 - 3 * SECOND), end = t2 + SECOND / 2;
+  RecordingDemuxer demuxer(Reader, Stop);
+  std::string e;
+  if (!demuxer.Open(begin, e))
+     return -1;
+  StreamDecoder video;
+  std::vector<int64_t> times;
+  states.clear();
+  auto picture = [&](FramePtr f) {
+    Luma luma(f.get());
+    if (f->pts != AV_NOPTS_VALUE && f->pts >= begin && f->pts <= end && luma.Valid()) {
+       times.push_back(f->pts);
+       states.push_back(BarState(FindBars(luma, f->width, f->height), f->width, f->height, Film));
+       }
+    return true;
+    };
+  PacketPtr packet(av_packet_alloc());
+  int64_t position = begin;
+  const int threads = std::max(1, std::min(16, int(std::thread::hardware_concurrency())));
+  while (position < end + SECOND && demuxer.Read(packet.get())) {
+        if (demuxer.IsVideo(packet.get())) {
+           if (packet->dts != AV_NOPTS_VALUE)
+              position = packet->dts;
+           video.Decode(demuxer.Stream(packet.get()), packet.get(), picture, threads);
+           }
+        }
+  video.Decode(NULL, NULL, picture);
+  if (Stop || !FindChange(states, first, 5, a, b))
+     return -1;
+  return times[Begin ? a + 1 : b]; // black pictures in between belong to neither side
+}
+
 // --- FindCommercials -------------------------------------------------------
 
 static std::vector<TimeSpan> Remaining(const std::vector<TimeSpan> &Breaks, int64_t Begin, int64_t End)
@@ -630,29 +739,43 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
         PilotLog(PLOG_INFO, "export: logo found, visible in %d %% of %d pictures%s", judged > 0 ? int(lrint(100 * visible / judged)) : 0, judged,
                  visible >= MIN_LOGO_SHARE * judged ? "" : ", which is too little");
      if (logo && visible >= MIN_LOGO_SHARE * judged) {
-        for (auto &b : Breaks(WithoutLogo(samples))) {
+        const std::vector<std::pair<size_t, size_t>> found = Breaks(WithoutLogo(samples));
+        // The film's black bars, for which the rough positions are good enough:
+        std::vector<TimeSpan> rough;
+        for (auto &b : found)
+            rough.push_back({ samples[b.first].time, b.second < samples.size() ? samples[b.second].time : length });
+        PictureShape film;
+        const bool bars = FindShape(samples, Remaining(rough, 0, length), film) && HasUsefulBars(film);
+        auto edge = [&](size_t Index, bool Begin, int64_t Earliest, const char *&Reason) {
+          const int64_t t = samples[Index].time;
+          int64_t change = FindSoundChange(reader, t, Begin, length, Stop);
+          if (change >= 0) {
+             Reason = "sound";
+             return FindCutAtSound(reader, change, Stop);
+             }
+          change = bars ? FindBarsChange(reader, samples, Index, Begin, film, Stop) : -1;
+          if (change >= 0) {
+             Reason = "black bars";
+             return change;
+             }
+          // The logo disappears at the beginning of a break or shortly before, and
+          // comes back some seconds after the programme has started again.
+          Reason = "logo";
+          return Begin ? FindCut(reader, t - 4 * SECOND, t + 12 * SECOND, t, Stop) :
+                         FindCut(reader, std::max<int64_t>(Earliest, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
+          };
+        for (auto &b : found) {
             if (Stop)
                return false;
-            // The logo disappears at the beginning of a break or shortly before, and
-            // comes back some seconds after the programme has started again.
             TimeSpan span = { 0, length };
-            int soundChanges = 0;
-            if (b.first > 0) {
-               int64_t t = samples[b.first].time;
-               const int64_t change = FindSoundChange(reader, t, true, length, Stop);
-               soundChanges += change >= 0;
-               span.begin = change >= 0 ? FindCutAtSound(reader, change, Stop) : FindCut(reader, t - 4 * SECOND, t + 12 * SECOND, t, Stop);
-               }
-            if (b.second < samples.size()) {
-               int64_t t = samples[b.second].time;
-               const int64_t change = FindSoundChange(reader, t, false, length, Stop);
-               soundChanges += change >= 0;
-               span.end = change >= 0 ? FindCutAtSound(reader, change, Stop) : FindCut(reader, std::max<int64_t>(span.begin, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
-               }
+            const char *first = "recording", *last = "recording";
+            if (b.first > 0)
+               span.begin = edge(b.first, true, 0, first);
+            if (b.second < samples.size())
+               span.end = edge(b.second, false, span.begin, last);
             if (span.Length() > 0) {
                breaks.push_back(span);
-               PilotLog(PLOG_INFO, "export: without logo from %s to %s%s", RecordingTime(span.begin).c_str(), RecordingTime(span.end).c_str(),
-                        soundChanges == 2 ? ", begin and end by the change of the sound to stereo and back" : soundChanges ? ", begin or end by the change between surround sound and stereo" : "");
+               PilotLog(PLOG_INFO, "export: commercials from %s (%s) to %s (%s)", RecordingTime(span.begin).c_str(), first, RecordingTime(span.end).c_str(), last);
                }
             }
         }

@@ -50,7 +50,8 @@ struct CutList {
 
 // Programmes show the channel's logo, commercials don't. The exact position of a cut is
 // where the picture is black, the sound is silent or the scene changes. If the sound
-// changes between 5.1 and stereo near a break, the cut is there. VDR's editing
+// changes between 5.1 and stereo near a break, or a film's black bars
+// disappear and come back, the cut is there. VDR's editing
 // marks have priority if there are any. Progress gets values from 0 to 1.
 bool FindCommercials(const std::string &Directory, double FramesPerSecond, const CutRequest &Request, const std::atomic<bool> &Stop,
                      const std::function<void(double Progress)> &Progress, CutList &List, std::string &Error);
