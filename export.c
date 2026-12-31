@@ -19,6 +19,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <chrono>
+#include <map>
 #include <vector>
 #if defined(__linux__)
 #include <sys/resource.h>
@@ -488,6 +490,10 @@ private:
   int64_t next = 0;          // number of the next picture
   int64_t partStart = 0;     // number of the part's first picture
   int64_t partPictures = 0;
+  FramePtr waiting;          // still on the graphics card
+  int64_t waitingNumber = 0;
+  bool lost = false;         // it couldn't be copied
+  int64_t pushed = -1;       // time of the last picture given to the filters
   HdrConverter hdr;
   std::string error;
   std::string description;   // of the filters
@@ -503,6 +509,7 @@ private:
   bool BuildGraph(const AVFrame *Frame);
   bool Drain(void);
   bool Encode(const AVFrame *Frame);
+  bool PushWaiting(void);
 public:
   PictureEncoder(const PictureShape &Shape, const OutputFormat &Format, Output Output, bool Test = false) :shape(Shape), format(Format), test(Test), output(Output) {}
   bool Open(void);
@@ -510,6 +517,10 @@ public:
   // The pictures' time stamps have to begin with 0 in each part.
   void BeginPart(int64_t Length);
   bool Push(FramePtr Frame);
+  // The last picture couldn't be copied from the graphics card, so Push() has returned false.
+  bool Lost(void) const { return lost; }
+  // To go on with other pictures. Returns the time of the last one that has been pushed.
+  int64_t Recover(void) { waiting.reset(); lost = false; return pushed; }
   bool EndPart(void);
   bool Finish(void) { return Encode(NULL); }
   int64_t Position(void) const { return av_rescale(next, SECOND * format.fps.den, format.fps.num); }
@@ -690,6 +701,8 @@ bool PictureEncoder::EncodeUploaded(AVFrame *Frame)
 void PictureEncoder::BeginPart(int64_t Length)
 {
   graph.reset();
+  waiting.reset();
+  pushed = -1;
   partStart = next;
   partPictures = av_rescale(Length, format.fps.num, SECOND * format.fps.den);
 }
@@ -714,7 +727,7 @@ bool PictureEncoder::BuildGraph(const AVFrame *Frame)
 #if LIBAVFILTER_VERSION_MAJOR >= 10
   d += ":colorspace=" + std::to_string(Frame->colorspace) + ":range=" + std::to_string(Frame->color_range);
 #endif
-  if (height != 720) {
+  if (height != 720 && height <= 1440) { // these are always progressive
      // Films are often broadcast as interlaced, although they aren't:
      if (avfilter_get_by_name("idet"))
         d += ",idet";
@@ -832,8 +845,77 @@ bool PictureEncoder::Drain(void)
   return true;
 }
 
+// The filters for UHD's colors want separate planes.
+static FramePtr Planar(const AVFrame *Frame)
+{
+  const bool wide = Frame->format == AV_PIX_FMT_P010;
+  if (!wide && Frame->format != AV_PIX_FMT_NV12)
+     return nullptr;
+  FramePtr f(av_frame_alloc());
+  f->width = Frame->width;
+  f->height = Frame->height;
+  f->format = wide ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P;
+  if (av_frame_get_buffer(f.get(), 0) < 0 || av_frame_copy_props(f.get(), Frame) < 0)
+     return nullptr;
+  const int cw = (Frame->width + 1) / 2, ch = (Frame->height + 1) / 2;
+  for (int y = 0; y < Frame->height + ch; y++) {
+      const bool chroma = y >= Frame->height;
+      const int row = chroma ? y - Frame->height : y;
+      const uint8_t *in = Frame->data[chroma] + row * Frame->linesize[chroma];
+      uint8_t *a = f->data[chroma ? 1 : 0] + row * f->linesize[chroma ? 1 : 0], *b = f->data[2] + row * f->linesize[2];
+      if (wide) {
+         const uint16_t *in16 = reinterpret_cast<const uint16_t *>(in);
+         uint16_t *a16 = reinterpret_cast<uint16_t *>(a), *b16 = reinterpret_cast<uint16_t *>(b);
+         if (chroma) {
+            for (int x = 0; x < cw; x++) {
+                a16[x] = in16[2 * x] >> 6;
+                b16[x] = in16[2 * x + 1] >> 6;
+                }
+            }
+         else {
+            for (int x = 0; x < Frame->width; x++)
+                a16[x] = in16[x] >> 6;
+            }
+         }
+      else if (chroma) {
+         for (int x = 0; x < cw; x++) {
+             a[x] = in[2 * x];
+             b[x] = in[2 * x + 1];
+             }
+         }
+      else
+         memcpy(a, in, Frame->width);
+      }
+  return f;
+}
+
+bool PictureEncoder::PushWaiting(void)
+{
+  if (!waiting)
+     return true;
+  FramePtr f = DownloadPicture(waiting.get());
+  waiting.reset();
+  if (f && !format.sourceColors && f->height > 1440)
+     f = Planar(f.get());
+  lost = !f;
+  return f && Push(std::move(f));
+}
+
 bool PictureEncoder::Push(FramePtr Frame)
 {
+  if (Frame->hw_frames_ctx) {
+     // Copying takes time, so leave out the pictures the filter 'fps' would drop anyway. It
+     // takes the last one of those with the same number.
+     const int64_t number = av_rescale(Frame->pts, format.fps.num, SECOND * format.fps.den);
+     if (waiting && number != waitingNumber && !PushWaiting())
+        return false;
+     waiting = std::move(Frame);
+     waitingNumber = number;
+     return true;
+     }
+  if (waiting && !PushWaiting()) // the decoder has changed to the processor
+     return false;
+  pushed = Frame->pts;
   if (!format.sourceColors && HdrConverter::Needed(Frame.get())) {
      FramePtr converted = hdr.Convert(Frame.get());
      if (!converted) {
@@ -859,6 +941,8 @@ bool PictureEncoder::Push(FramePtr Frame)
 
 bool PictureEncoder::EndPart(void)
 {
+  if (!PushWaiting() && !lost) // the filters replace a single picture
+     return false;
   if (!graph)
      return true;
   bool ok = av_buffersrc_add_frame(source, NULL) >= 0 && Drain();
@@ -1351,6 +1435,88 @@ static int64_t VideoBitRate(RecordingDemuxer &Demuxer, const CutList &List, cons
   return time > 0 ? av_rescale(bytes * 8, SECOND, time) : 0;
 }
 
+// The graphics card that encodes, if it can decode as well.
+static std::shared_ptr<AVBufferRef> DecodingDevice(const ExportEncoder &Encoder)
+{
+  if (Encoder.device || !Encoder.hardware)
+     return Encoder.device;
+  AVHWDeviceType type = AV_HWDEVICE_TYPE_NONE;
+  if (Encoder.name.find("_nvenc") != std::string::npos)
+     type = AV_HWDEVICE_TYPE_CUDA;
+  else if (Encoder.name.find("_videotoolbox") != std::string::npos)
+     type = AV_HWDEVICE_TYPE_VIDEOTOOLBOX;
+  AVBufferRef *device = NULL;
+  if (type == AV_HWDEVICE_TYPE_NONE || av_hwdevice_ctx_create(&device, type, NULL, NULL, 0) < 0)
+     return nullptr;
+  return std::shared_ptr<AVBufferRef>(device, [](AVBufferRef *b) { av_buffer_unref(&b); });
+}
+
+#define TEST_PICTURES 100
+
+// Some pictures from the given position, reduced to a few rows. Returns the time it took, or
+// 0 if the device didn't do it.
+static double DecodeSamples(RecordingReader &Reader, int64_t Position, const std::shared_ptr<AVBufferRef> &Device, int Step, const std::atomic<bool> &Stop, std::map<int64_t, std::vector<uint16_t>> &Samples)
+{
+  RecordingDemuxer demuxer(Reader, Stop);
+  std::string error;
+  if (!demuxer.Open(Position, error))
+     return 0;
+  StreamDecoder decoder(Device);
+  PacketPtr packet(av_packet_alloc());
+  int count = 0;
+  bool ok = true;
+  const auto begin = std::chrono::steady_clock::now();
+  auto picture = [&](FramePtr Frame) {
+    if (count++ % Step == 0) {
+       if (Device)
+          Frame = DownloadPicture(Frame.get());
+       const AVPixFmtDescriptor *d = Frame ? av_pix_fmt_desc_get(AVPixelFormat(Frame->format)) : NULL;
+       if (!d)
+          return ok = false;
+       std::vector<uint16_t> &s = Samples[Frame->pts];
+       for (int c = 0; c < 3; c++) {
+           const int w = c ? (Frame->width + 1) / 2 : Frame->width, h = c ? (Frame->height + 1) / 2 : Frame->height;
+           for (int i = 0; i < 4; i++) {
+               s.resize(s.size() + w);
+               av_read_image_line2(s.data() + s.size() - w, const_cast<const uint8_t **>(Frame->data), Frame->linesize, d, 0, h * (2 * i + 1) / 8, c, w, 0, 2);
+               }
+           }
+       }
+    return count < TEST_PICTURES;
+    };
+  while (ok && count < TEST_PICTURES && demuxer.Read(packet.get())) {
+        if (demuxer.IsVideo(packet.get()))
+           decoder.Decode(demuxer.Stream(packet.get()), packet.get(), picture, 4);
+        }
+  return ok && count ? std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() * TEST_PICTURES / count : 0;
+}
+
+// Drivers may have bugs, so compare the results of the graphics card and the processor.
+// They have to be the same. Returns the device only if it's worth it.
+static std::shared_ptr<AVBufferRef> SelectDecoder(RecordingReader &Reader, int64_t Position, const ExportEncoder &Encoder, AVCodecID Codec, double FramesPerSecond, const std::atomic<bool> &Stop)
+{
+  if (Codec != AV_CODEC_ID_HEVC && Codec != AV_CODEC_ID_H264)
+     return nullptr; // SD is no effort
+  std::shared_ptr<AVBufferRef> device = DecodingDevice(Encoder);
+  if (!device)
+     return nullptr;
+  const int step = FramesPerSecond > 31 ? 2 : 1; // the others won't be copied
+  std::map<int64_t, std::vector<uint16_t>> expected, samples;
+  const double software = DecodeSamples(Reader, Position, nullptr, step, Stop, expected);
+  const double hardware = DecodeSamples(Reader, Position, device, step, Stop, samples);
+  int wrong = 0;
+  for (auto &s : samples) {
+      auto e = expected.find(s.first);
+      wrong += e == expected.end() || e->second != s.second;
+      }
+  const bool complete = hardware > 0 && samples.size() * 10 >= expected.size() * 9 && !samples.empty();
+  const bool use = complete && wrong * 50 <= int(samples.size()) && (hardware < software || software == 0);
+  if (!Stop)
+     PilotLog(PLOG_INFO, "export: decoding on the %s. Pictures per second: processor %d, graphics card %s", use ? "graphics card" : "processor", software > 0 ? int(TEST_PICTURES / software) : 0,
+              !complete ? "impossible" : (std::to_string(int(TEST_PICTURES / hardware)) + (wrong ? ", " + std::to_string(wrong) + " of " + std::to_string(samples.size()) + " are wrong" : "")).c_str());
+  return use ? device : nullptr;
+}
+
 bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
 {
   RecordingReader reader(Job.request.directory, Job.request.framesPerSecond);
@@ -1472,6 +1638,9 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   for (auto &t : tracks)
       PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
                t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");
+  std::shared_ptr<AVBufferRef> decodingDevice;
+  if (hardware)
+     decodingDevice = SelectDecoder(reader, longest.begin + longest.Length() / 2, format.encoder, video ? video->codec_id : AV_CODEC_ID_NONE, Job.request.framesPerSecond, Job.stop);
   PilotLog(PLOG_INFO, "export: writing to %s", partial.c_str());
 
   const time_t started = time(NULL);
@@ -1482,11 +1651,16 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
       const int64_t base = pictures.Position();
       if (!demuxer.Open(std::max<int64_t>(0, part.begin - SECOND / 2), Error))
          return false;
-      StreamDecoder decoder;
+      StreamDecoder decoder(decodingDevice);
       pictures.BeginPart(part.Length());
       int64_t shown = part.begin;
       bool ended = false, ok = true;
+      int silent = 0;               // packets since the last picture
+      int64_t resume = -1;          // everything up to this time has been done already
+      std::vector<PacketPtr> kept;  // the last two groups of pictures, only with a graphics card
+      size_t group = 0;             // where the last one begins
       auto picture = [&](FramePtr Frame) {
+        silent = 0;
         if (Frame->pts == AV_NOPTS_VALUE || Frame->pts < part.begin - 100)
            return true;
         if (Frame->pts >= part.end - 100) {
@@ -1495,9 +1669,39 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
            }
         shown = Frame->pts;
         Frame->pts = std::max<int64_t>(0, Frame->pts - part.begin);
+        if (Frame->pts <= resume)
+           return true;
         ok = pictures.Push(std::move(Frame));
         return ok;
         };
+      // Other programs may use the graphics card as well, so it may fail at any time. The
+      // processor takes over then, beginning with the packets that have been kept.
+      auto decode = [&](const AVStream *Stream, const AVPacket *Packet) {
+        if (decodingDevice && Packet) {
+           if ((Packet->flags & AV_PKT_FLAG_KEY) && !kept.empty()) {
+              if (shown >= kept[group]->pts)
+                 kept.erase(kept.begin(), kept.begin() + group);
+              group = kept.size();
+              }
+           kept.emplace_back(av_packet_clone(Packet));
+           silent++;
+           }
+        bool result = decoder.Decode(Stream, Packet, picture, 4);
+        if (decodingDevice && (pictures.Lost() || silent > 60)) {
+           PilotLog(PLOG_ERROR, "export: the graphics card has stopped decoding at %s, the processor continues", RecordingTime(shown).c_str());
+           decodingDevice.reset();
+           decoder = StreamDecoder();
+           resume = pictures.Recover();
+           ok = result = true;
+           for (size_t i = 0; result && i < kept.size(); i++)
+               result = !kept[i] || decoder.Decode(Stream, kept[i].get(), picture, 4);
+           kept.clear();
+           if (result && !Packet)
+              result = decoder.Decode(NULL, NULL, picture);
+           }
+        return result;
+        };
+      const AVStream *videoStream = NULL;
       for (auto &t : tracks) {
           t->received = part.begin;
           t->decoder = StreamDecoder();
@@ -1515,7 +1719,8 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
             if (demuxer.IsVideo(packet.get())) {
                if (packet->dts != AV_NOPTS_VALUE)
                   position = packet->dts;
-               if (!ended && !decoder.Decode(stream, packet.get(), picture, 4))
+               videoStream = stream;
+               if (!ended && !decode(stream, packet.get()))
                   break;
                const double progress = std::min(1.0, double(before + shown - part.begin) / std::max<int64_t>(1, List.Length()));
                if (int(progress * 10) > logged) {
@@ -1557,7 +1762,7 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
       if (Job.stop)
          return false;
       if (ok && !ended)
-         decoder.Decode(NULL, NULL, picture);
+         decode(videoStream, NULL);
       if (!ok || !pictures.EndPart())
          return failed(pictures.Error().empty() ? "can't write " + partial + ": " + writer.Error() : pictures.Error());
       for (auto &t : tracks) {

@@ -46,11 +46,17 @@ public:
 
 // Decodes the packets of one stream of a RecordingDemuxer. The pictures and sound have
 // the same time stamps as the packets.
+// Copies a picture from the graphics card. Returns NULL if that fails.
+FramePtr DownloadPicture(const AVFrame *Frame);
+
 class StreamDecoder {
 private:
   CodecPtr codec;
+  std::shared_ptr<AVBufferRef> device;
   bool failed = false;
 public:
+  // With a device the pictures may stay on the graphics card, see DownloadPicture().
+  explicit StreamDecoder(const std::shared_ptr<AVBufferRef> &Device = nullptr) :device(Device) {}
   typedef std::function<bool(FramePtr Frame)> Output; // returns false to stop
   const AVCodecContext *Codec(void) const { return codec.get(); }
   // Packet may be NULL at the end. Damaged data is skipped. Returns false if Output did.

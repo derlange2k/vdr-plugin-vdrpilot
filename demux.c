@@ -106,6 +106,32 @@ bool RecordingDemuxer::Read(AVPacket *Packet)
 
 // --- StreamDecoder ---------------------------------------------------------
 
+FramePtr DownloadPicture(const AVFrame *Frame)
+{
+  FramePtr f(av_frame_alloc());
+  if (!f || !Frame->hw_frames_ctx)
+     return nullptr;
+  f->format = reinterpret_cast<AVHWFramesContext *>(Frame->hw_frames_ctx->data)->sw_format;
+  if (av_hwframe_transfer_data(f.get(), Frame, 0) < 0 || av_frame_copy_props(f.get(), Frame) < 0)
+     return nullptr;
+  return f;
+}
+
+// Takes the graphics card if it can decode this, otherwise the processor.
+static AVPixelFormat SelectPixelFormat(AVCodecContext *Context, const AVPixelFormat *Formats)
+{
+  const AVHWDeviceType type = reinterpret_cast<AVHWDeviceContext *>(Context->hw_device_ctx->data)->type;
+  for (int i = 0; const AVCodecHWConfig *c = avcodec_get_hw_config(Context->codec, i); i++) {
+      if (c->device_type != type || !(c->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX))
+         continue;
+      for (const AVPixelFormat *f = Formats; *f != AV_PIX_FMT_NONE; f++) {
+          if (*f == c->pix_fmt)
+             return *f;
+          }
+      }
+  return avcodec_default_get_format(Context, Formats);
+}
+
 bool StreamDecoder::Decode(const AVStream *Stream, const AVPacket *Packet, const Output &Output, int Threads)
 {
   if (failed || (!codec && !Packet))
@@ -116,7 +142,12 @@ bool StreamDecoder::Decode(const AVStream *Stream, const AVPacket *Packet, const
      if (codec) {
         avcodec_parameters_to_context(codec.get(), Stream->codecpar);
         codec->pkt_timebase = AVRational{ 1, SECOND };
-        codec->thread_count = Threads;
+        codec->thread_count = device ? 1 : Threads;
+        if (device) {
+           codec->hw_device_ctx = av_buffer_ref(device.get());
+           codec->get_format = SelectPixelFormat;
+           codec->extra_hw_frames = 4;
+           }
         codec->log_level_offset = AV_LOG_DEBUG - AV_LOG_ERROR; // reception errors are not worth a message each
         }
      if (!codec || avcodec_open2(codec.get(), c, NULL) < 0) {

@@ -280,3 +280,9 @@ VDR Plugin 'vdrpilot' Revision History
 - The encoders in hardware are tested with 1080 and, for 10 bits, 2160 lines at startup.
 - If VAAPI fails, the log shows the reasons for both of its modes. Before, the one that
   matters was missing.
+
+2026-12-31: Version 0.30.0
+
+- Exports with hardware: the graphics card also decodes recordings in H.264 and H.265, if it
+  gets the same pictures as the processor and is faster. This is tested before each export.
+- The processor takes over if the graphics card stops decoding during an export.

@@ -278,6 +278,12 @@ with VAAPI, NVENC or Quick Sync. Hardware is usually faster, but the picture is 
 worse at the same file size. Decoding, deinterlacing and cropping are done by the processor
 in both cases.
 
+The graphics card then decodes the recording as well, if it is H.264 or H.265. The plugin
+tries that with some pictures before each export and compares them with those of the
+processor. If they differ, if it doesn't work or isn't faster, the processor decodes. It
+also takes over if the graphics card fails during an export, for example because another
+program needs it. The log shows which one is used, and how fast both are.
+
 Hardware has no mode with a constant quality that works everywhere. So it gets the highest
 bit rate from the table above as its average, and even simple films reach it.
 
