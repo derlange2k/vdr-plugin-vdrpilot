@@ -65,6 +65,8 @@ bool ReadFormat(const std::string &Directory, RecordingFormat &Format)
       AVCodecID id = input->streams[i]->codecpar->codec_id;
       if (id == AV_CODEC_ID_AC3 || id == AV_CODEC_ID_EAC3)
          Format.dolby = true;
+      if (id == AV_CODEC_ID_EAC3)
+         Format.dolbyPlus = true;
       }
   if (parser)
      av_parser_close(parser);
@@ -83,9 +85,10 @@ FormatCache::~FormatCache()
      thread.join();
 }
 
-// Each line contains width, height, 1 if there is Dolby sound or else 0, and directory.
-// Radio recordings have the size 0. Lines of older versions have no information about
-// the sound and are ignored, so these recordings are read again.
+// Each line contains width, height, sound and directory. The sound is 0 without Dolby, 2 with
+// Dolby Digital and 3 with Dolby Digital Plus. Radio recordings have the size 0. Lines of
+// older versions have no information about the sound, or a 1 for any kind of Dolby. They are
+// ignored, so these recordings are read again.
 void FormatCache::Load(const std::string &FileName)
 {
   std::lock_guard<std::mutex> lock(mutex);
@@ -98,12 +101,13 @@ void FormatCache::Load(const std::string &FileName)
         long height = strtol(p, &p, 10);
         char *sound = p;
         long dolby = strtol(p, &p, 10);
-        if (p == sound || *p != ' ' || p[1] != '/' || width < 0 || height < 0 || width > 16384 || height > 16384 || dolby < 0 || dolby > 1)
+        if (p == sound || *p != ' ' || p[1] != '/' || width < 0 || height < 0 || width > 16384 || height > 16384 || (dolby != 0 && dolby != 2 && dolby != 3))
            continue;
         Entry &e = entries[p + 1];
         e.format.width = int(width);
         e.format.height = int(height);
-        e.format.dolby = dolby;
+        e.format.dolby = dolby != 0;
+        e.format.dolbyPlus = dolby == 3;
         e.waiting = false;
         }
 }
@@ -123,7 +127,7 @@ void FormatCache::Save(std::unique_lock<std::mutex> &Lock)
   std::ofstream f(temp, std::ios::trunc);
   for (auto &i : formats) {
       if (access(i.first.c_str(), F_OK) == 0 || errno != ENOENT) // forget deleted recordings
-         f << std::to_string(i.second.width) << ' ' << std::to_string(i.second.height) << ' ' << (i.second.dolby ? 1 : 0) << ' ' << i.first << '\n';
+         f << std::to_string(i.second.width) << ' ' << std::to_string(i.second.height) << ' ' << (i.second.dolbyPlus ? 3 : i.second.dolby ? 2 : 0) << ' ' << i.first << '\n';
       }
   f.close();
   if (!f || rename(temp.c_str(), fileName.c_str()) != 0) {

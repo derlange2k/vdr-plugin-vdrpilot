@@ -318,7 +318,7 @@ function tile(recording) {
         recording.hasErrors && h('span', { class: 'warning' }, icon('warning', t('Aufnahme enthält Empfangsfehler'))),
         recording.isCut && h('span', { class: 'tint' }, icon('scissors', t('Geschnitten'))),
         recording.format && h('span', { class: 'badge' }, recording.format.name),
-        recording.hasDolby && h('span', { class: 'badge', 'aria-label': 'Dolby Digital', role: 'img' }, 'Dolby'),
+        recording.dolby && h('span', { class: 'badge', 'aria-label': recording.dolby, role: 'img' }, 'Dolby'),
         recording.length && h('span', null, `${recording.length} h`))));
   contextMenu(element, () => [
     { title: t('Aufnahme streamen'), symbol: 'play', action: () => watch({ recording }) },
@@ -423,7 +423,7 @@ export function recordingScreen(number) {
             info?.size && chip(i18n.gigabytes(info.size), 'disk'),
             info?.size && recording.duration > 0 && chip(`Ø ${i18n.bitRate(info.size * 8 / recording.duration)}`, 'gauge'),
             format && chip(`${format.name} · ${format.pixels}`, 'size'),
-            recording.hasDolby && chip('Dolby Digital', 'waveform'),
+            recording.dolby && chip(recording.dolby, 'waveform'),
             recording.isCut && chip(t('Geschnitten'), 'scissors'),
             recording.isNew && chip(t('Noch nicht angesehen'), 'sparkles', 'tinted'),
             recording.hasErrors && chip(t('Mit Empfangsfehlern aufgenommen'), 'warning', 'orange')),

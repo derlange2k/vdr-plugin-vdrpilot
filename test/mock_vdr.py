@@ -94,7 +94,7 @@ class Vdr:
             {"id": 4, "name": "@Äpfel und Birnen~%Folge 10", "start": evening - 40000000, "duration": 1500, "new": True, "errors": True, "width": 1920, "height": 1080},
             {"id": 5, "name": "Radionacht", "start": evening - 270000, "duration": 7200},
             {"id": 6, "name": "Filme~%Indiana Jones: Jäger des verlorenen S", "fullName": "Filme~%Indiana Jones: Jäger des verlorenen Schatzes",
-             "start": evening - 300000, "duration": 8748, "width": 3840, "height": 2160},
+             "start": evening - 300000, "duration": 8748, "width": 3840, "height": 2160, "dolby": True, "dolbyPlus": True},
             {"id": 7, "name": "Ein Titel, dessen Rest niemand mehr ken", "fullName": "Ein Titel, dessen Rest niemand mehr ken…",
              "start": evening - 310000, "duration": 3600, "width": 1280, "height": 720},
         ]}

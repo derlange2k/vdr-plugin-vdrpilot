@@ -18,7 +18,8 @@
 struct RecordingFormat {
   int width = 0; // 0 if there is no picture, for instance in a radio recording
   int height = 0;
-  bool dolby = false; // there is a Dolby Digital (Plus) sound track
+  bool dolby = false;     // there is a Dolby Digital (Plus) sound track
+  bool dolbyPlus = false; // there is a Dolby Digital Plus (E-AC-3) sound track
 };
 
 // Reads the format from the beginning of the recording. Returns false if there is

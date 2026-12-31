@@ -154,7 +154,8 @@ Two more checks protect against web pages that try to control VDR:
 | `new` | `true`, optional | Not watched yet |
 | `errors` | `true`, optional | Recorded with reception errors (VDR 2.6.0 or later) |
 | `width`, `height` | number, optional | Picture size in pixels. Missing for radio or if not known yet. (0.6.0) |
-| `dolby` | `true`, optional | There is a Dolby Digital sound track (0.9.0) |
+| `dolby` | `true`, optional | There is a Dolby Digital or Dolby Digital Plus sound track (0.9.0) |
+| `dolbyPlus` | `true`, optional | There is a Dolby Digital Plus (E-AC-3) sound track. `dolby` is set, too. (0.36.0) |
 
 ### IDs of timers and recordings
 

@@ -1117,7 +1117,7 @@ bool cVdrApi::AddFormat(cJson &Json, const cRecording *Recording)
 #endif
   if (Format.width > 0 && Format.height > 0)
      Json.Add("width", Format.width).Add("height", Format.height);
-  Json.Flag("dolby", Format.dolby);
+  Json.Flag("dolby", Format.dolby).Flag("dolbyPlus", Format.dolbyPlus);
   return Known;
 }
 

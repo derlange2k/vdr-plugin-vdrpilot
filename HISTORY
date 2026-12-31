@@ -333,3 +333,9 @@ VDR Plugin 'vdrpilot' Revision History
 - Exports: Dolby Digital Plus (E-AC-3) is copied now instead of being converted to Dolby
   Digital.
 - The log shows the bit rate of the recording's sound tracks.
+
+2026-12-31: Version 0.36.0
+
+- /api/recordings now tells whether a recording has a Dolby Digital Plus sound track
+  ("dolbyPlus"). Recordings with Dolby sound are read once again for this in the background.
+- Web app: the details of a recording show "Dolby Digital Plus" in this case.
