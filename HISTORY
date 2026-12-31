@@ -259,3 +259,7 @@ VDR Plugin 'vdrpilot' Revision History
   the log. The web app only offers these.
 - /api/recordings/<id>/export has the new parameter "encoder", and /api/exports returns the
   working "encoders".
+
+2026-12-31: Version 0.29.1
+
+- Fixed a compile error in vdrpilot.c.
