@@ -262,6 +262,9 @@ Commercials are found like this:
 - Otherwise the plugin finds out what the channel's logo looks like and leaves out
   the parts without it. Breaks have between 1 and 20 minutes. It cuts where the picture is
   black, the sound is silent or the scene changes.
+- If the programme has Dolby Digital 5.1 and the commercials are in stereo, this change
+  tells exactly where a break begins and ends. So the channel's own trailers next to the
+  commercials are removed, too, even if they show the logo.
 - What was recorded before and after the programme is also removed, but with a reserve of
   1 minute at the beginning and 5 minutes at the end, unless there is a break.
 - If no logo can be found, or too little would remain, nothing is cut out.

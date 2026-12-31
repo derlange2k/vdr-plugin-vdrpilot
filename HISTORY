@@ -310,3 +310,8 @@ VDR Plugin 'vdrpilot' Revision History
 - Channels have the new field "logo" with the address of the logo, and /logo/ delivers it.
 - Exports: black bars are cut off again if the station shows an announcement in full size
   next to the commercials.
+
+2026-12-31: Version 0.33.0
+
+- Exports: if the sound changes between Dolby Digital 5.1 and stereo near a commercial
+  break, it is cut there. Before, some seconds of the channel's trailers could remain.

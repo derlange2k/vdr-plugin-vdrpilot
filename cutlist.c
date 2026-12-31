@@ -38,6 +38,8 @@
 #define PART_BORDER        60   // seconds next to a commercial break that may show something else
 #define DARK               30   // too dark to see where black bars begin
 #define SILENCE             0.003 // root mean square
+#define MIN_STEREO          3   // seconds without surround sound, not just an interruption
+#define MIN_SURROUND        5   // seconds with surround sound at the programme's side
 
 // --- Marks -----------------------------------------------------------------
 
@@ -417,6 +419,80 @@ static int64_t FindCut(RecordingReader &Reader, int64_t From, int64_t To, int64_
   return best;
 }
 
+// --- Format of the sound ---------------------------------------------------
+
+// Films are often broadcast in 5.1, while commercials and the channel's own trailers are in
+// stereo. These trailers may show the logo, so the format is more exact than the logo.
+
+// Dolby Digital (Plus) with more than two channels?
+static bool IsSurround(const AVPacket *Packet)
+{
+  const uint8_t *d = Packet->data;
+  if (Packet->size < 7 || d[0] != 0x0B || d[1] != 0x77)
+     return false;
+  const int mode = d[5] >> 3 > 10 ? d[4] >> 1 & 7 : d[6] >> 5; // the number tells whether it's Plus
+  return mode > 2;
+}
+
+// Returns the times with surround sound between From and To. This also works if the track
+// disappears during the commercials.
+static std::vector<TimeSpan> Surround(RecordingReader &Reader, int64_t From, int64_t To, const std::atomic<bool> &Stop)
+{
+  std::vector<TimeSpan> spans;
+  RecordingDemuxer demuxer(Reader, Stop);
+  std::string e;
+  if (!demuxer.Open(From, e))
+     return spans;
+  int track = -1;
+  PacketPtr packet(av_packet_alloc());
+  int64_t position = From;
+  while (position < To + SECOND && demuxer.Read(packet.get())) {
+        if (demuxer.IsVideo(packet.get())) {
+           if (packet->dts != AV_NOPTS_VALUE)
+              position = packet->dts;
+           continue;
+           }
+        const AVCodecID codec = demuxer.Stream(packet.get())->codecpar->codec_id;
+        if ((codec != AV_CODEC_ID_AC3 && codec != AV_CODEC_ID_EAC3) || (track >= 0 && track != packet->stream_index))
+           continue;
+        track = packet->stream_index;
+        const int64_t t = packet->pts;
+        if (t == AV_NOPTS_VALUE || t < From || t > To || !IsSurround(packet.get()))
+           continue;
+        if (!spans.empty() && t - spans.back().end < MIN_STEREO * SECOND)
+           spans.back().end = std::max(spans.back().end, t);
+        else
+           spans.push_back({ t, t });
+        }
+  return spans;
+}
+
+// Finds out when the sound changes to stereo at the begin of a break, or back at its end.
+// Time is where the logo has gone or come back. Returns -1 if the format doesn't tell.
+static int64_t FindSoundChange(RecordingReader &Reader, int64_t Time, bool Begin, int64_t Length, const std::atomic<bool> &Stop)
+{
+  // The logo may already be gone or not be back yet while the programme is running, but
+  // trailers with the logo take longer.
+  const int64_t first = Time - (Begin ? 30 : 15) * SECOND, last = Time + (Begin ? 12 : 30) * SECOND;
+  const int64_t from = std::max<int64_t>(0, first - 10 * SECOND), to = std::min(Length, last + 10 * SECOND);
+  const std::vector<TimeSpan> spans = Surround(Reader, from, to, Stop);
+  if (spans.empty())
+     return -1;
+  // The programme has surround sound up to the edge of what has been examined:
+  const TimeSpan &s = Begin ? spans.front() : spans.back();
+  if (s.Length() < MIN_SURROUND * SECOND || (Begin ? s.begin > from + SECOND : s.end < to - 2 * SECOND))
+     return -1;
+  const int64_t change = Begin ? s.end : s.begin;
+  const int64_t stereo = Begin ? to - change : change - from;
+  return change >= first && change <= last && stereo >= MIN_STEREO * SECOND ? change : -1;
+}
+
+// The picture changes up to a second before the format of the sound does.
+static int64_t FindCutAtSound(RecordingReader &Reader, int64_t Change, const std::atomic<bool> &Stop)
+{
+  return FindCut(Reader, Change - SECOND * 6 / 5, Change + SECOND * 3 / 10, Change - SECOND * 3 / 10, Stop);
+}
+
 // --- FindCommercials -------------------------------------------------------
 
 static std::vector<TimeSpan> Remaining(const std::vector<TimeSpan> &Breaks, int64_t Begin, int64_t End)
@@ -560,17 +636,23 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
             // The logo disappears at the beginning of a break or shortly before, and
             // comes back some seconds after the programme has started again.
             TimeSpan span = { 0, length };
+            int soundChanges = 0;
             if (b.first > 0) {
                int64_t t = samples[b.first].time;
-               span.begin = FindCut(reader, t - 4 * SECOND, t + 12 * SECOND, t, Stop);
+               const int64_t change = FindSoundChange(reader, t, true, length, Stop);
+               soundChanges += change >= 0;
+               span.begin = change >= 0 ? FindCutAtSound(reader, change, Stop) : FindCut(reader, t - 4 * SECOND, t + 12 * SECOND, t, Stop);
                }
             if (b.second < samples.size()) {
                int64_t t = samples[b.second].time;
-               span.end = FindCut(reader, std::max<int64_t>(span.begin, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
+               const int64_t change = FindSoundChange(reader, t, false, length, Stop);
+               soundChanges += change >= 0;
+               span.end = change >= 0 ? FindCutAtSound(reader, change, Stop) : FindCut(reader, std::max<int64_t>(span.begin, t - 15 * SECOND), t + SECOND, t - 2 * SECOND, Stop);
                }
             if (span.Length() > 0) {
                breaks.push_back(span);
-               PilotLog(PLOG_INFO, "export: without logo from %s to %s", RecordingTime(span.begin).c_str(), RecordingTime(span.end).c_str());
+               PilotLog(PLOG_INFO, "export: without logo from %s to %s%s", RecordingTime(span.begin).c_str(), RecordingTime(span.end).c_str(),
+                        soundChanges == 2 ? ", begin and end by the change of the sound to stereo and back" : soundChanges ? ", begin or end by the change between surround sound and stereo" : "");
                }
             }
         }
