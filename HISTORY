@@ -268,3 +268,7 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Exports: the file name only contains the title, no longer the subtitle or the number of
   the episode. It ends in x264 or x265 with hardware, too.
+
+2026-12-31: Version 0.29.3
+
+- Web app: the details of a recording show its average bit rate.

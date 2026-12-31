@@ -111,7 +111,7 @@ function live(data) {
 }
 
 const resolution = ({ height, width, interlaced }) => `${width > 2560 ? 'UHD' : height >= 720 ? 'HD' : 'SD'} ${height}${interlaced ? 'i' : 'p'}`;
-const rate = (kbps) => `${number(kbps / 1000, 1)} Mbit/s`;
+const rate = (kbps) => i18n.bitRate(kbps * 1000);
 const layout = (channels) => ({ 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' }[channels] ?? (channels ? t('%@ Kanäle', channels) : ''));
 
 // --- Tuners ---

@@ -421,6 +421,7 @@ export function recordingScreen(number) {
             chip(i18n.dateAndTime(recording.date), 'calendar'),
             recording.length && chip(`${recording.length} h`, 'clock'),
             info?.size && chip(i18n.gigabytes(info.size), 'disk'),
+            info?.size && recording.duration > 0 && chip(`Ø ${i18n.bitRate(info.size * 8 / recording.duration)}`, 'gauge'),
             format && chip(`${format.name} · ${format.pixels}`, 'size'),
             recording.hasDolby && chip('Dolby Digital', 'waveform'),
             recording.isCut && chip(t('Geschnitten'), 'scissors'),
