@@ -296,3 +296,8 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Searching for commercials is faster, because up to four pictures are examined at the same
   time. The result is the same as before.
+
+2026-12-31: Version 0.31.2
+
+- Searching for the exact begin and end of commercials uses all processor cores.
+- x265 encodes several pictures at the same time.

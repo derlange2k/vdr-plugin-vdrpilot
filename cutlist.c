@@ -315,6 +315,7 @@ static int64_t FindCut(RecordingReader &Reader, int64_t From, int64_t To, int64_
   int track = -1;
   PacketPtr packet(av_packet_alloc());
   int64_t position = From;
+  const int threads = std::max(1, std::min(16, int(std::thread::hardware_concurrency()))); // UHD takes long
   auto picture = [&](FramePtr f) {
     if (f->pts == AV_NOPTS_VALUE || f->pts < From || f->pts > To)
        return true;
@@ -372,7 +373,7 @@ static int64_t FindCut(RecordingReader &Reader, int64_t From, int64_t To, int64_
         if (demuxer.IsVideo(packet.get())) {
            if (packet->dts != AV_NOPTS_VALUE)
               position = packet->dts;
-           video.Decode(stream, packet.get(), picture, 4);
+           video.Decode(stream, packet.get(), picture, threads);
            }
         else {
            if (track < 0)

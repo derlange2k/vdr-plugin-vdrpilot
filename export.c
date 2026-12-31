@@ -635,7 +635,8 @@ void PictureEncoder::SetX265(AVCodecContext *c) const
   // The slower presets would take days for UHD:
   av_opt_set(c->priv_data, "preset", "medium", 0);
   av_opt_set(c->priv_data, "crf", Settings(format.quality).crf265, 0);
-  av_opt_set(c->priv_data, "x265-params", "open-gop=0:log-level=error", 0);
+  // FFmpeg would only encode one picture at a time, 0 lets x265 decide:
+  av_opt_set(c->priv_data, "x265-params", "open-gop=0:log-level=error:frame-threads=0", 0);
 }
 
 // The format of the filtered pictures. Hardware mostly wants the colors interleaved.
