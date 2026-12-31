@@ -19,9 +19,11 @@
 #include "cutlist.h"
 
 enum class ExportQuality { low, medium, high };
+enum class ExportCodec { h264, h265 };
 
-// Returns false if there is no such quality. An empty name leaves it as it is.
+// These return false if there is no such value. An empty name leaves it as it is.
 bool ParseExportQuality(const std::string &Name, ExportQuality &Quality);
+bool ParseExportCodec(const std::string &Name, ExportCodec &Codec);
 
 struct ExportRequest {
   int id = 0;                   // of the recording, only passed on to the clients
@@ -33,6 +35,7 @@ struct ExportRequest {
   std::string description;
   CutRequest cut;
   ExportQuality quality = ExportQuality::medium;
+  ExportCodec codec = ExportCodec::h264;
 };
 
 // The name of the file without its extension, for instance
@@ -43,7 +46,9 @@ struct ExportName {
   bool withDate = false;        // to tell it from an existing file
   bool dual = false;            // a second language
   bool fullScreen = false;      // 4:3
-  int height = 0;               // 576, 720 or 1080
+  int height = 0;               // 576, 720, 1080 or 2160
+  bool hdr = false;
+  ExportCodec codec = ExportCodec::h264;
   std::string Get(void) const;
 };
 

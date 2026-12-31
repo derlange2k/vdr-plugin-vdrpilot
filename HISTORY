@@ -238,3 +238,10 @@ VDR Plugin 'vdrpilot' Revision History
 
 - The web app shows the size of a recording in its details. /api/recordings/<id> has
   the new field "size".
+
+2026-12-31: Version 0.28.0
+
+- Recordings can be exported in H.265 (HEVC) as well, which can be chosen in the settings
+  of the web app. UHD keeps its resolution and HDR then. All three levels of quality are
+  available. This needs an FFmpeg with libx265.
+- /api/recordings/<id>/export has the new parameter "codec".

@@ -7,7 +7,7 @@ import { contains, t } from './i18n.js';
 
 const defaults = {
   accent: 'blue', autoRefresh: true, interval: 3, resolution: 'medium', quality: 70,
-  marginBefore: 2, marginAfter: 10, fillsWidth: false, recordingOrder: 'date', showsClips: true, removesCommercials: true, exportQuality: 'medium', remotePage: 'navigation', volume: 100,
+  marginBefore: 2, marginAfter: 10, fillsWidth: false, recordingOrder: 'date', showsClips: true, removesCommercials: true, exportQuality: 'medium', exportCodec: 'h264', remotePage: 'navigation', volume: 100,
 };
 
 function stored() {
@@ -492,7 +492,7 @@ export async function loadExports() {
 /** Returns true if the export has been started. */
 export async function startExport(recording) {
   try {
-    await run(() => vdr.startExport(recording, settings.removesCommercials, settings.exportQuality));
+    await run(() => vdr.startExport(recording, settings));
     vibrate(20);
     return true;
   } catch (error) {

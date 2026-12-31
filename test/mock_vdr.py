@@ -342,6 +342,8 @@ class Handler(BaseHTTPRequestHandler):
             if post and path[2:] == ["export"] and not vdr.old:
                 if args.get("quality", "medium") not in ("low", "medium", "high"):
                     return self.error(400, "bad_quality")
+                if args.get("codec", "h264") not in ("h264", "h265"):
+                    return self.error(400, "bad_codec")
                 if number == 5:
                     return self.error(409, "in_use_timer")
                 for export in vdr.exports:

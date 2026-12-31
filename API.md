@@ -621,13 +621,14 @@ Errors: `404 unknown_recording`, `409 changed`
 
 | Parameter | Description |
 |---|---|
+| `codec` | Optional, since 0.28.0. `h264` (default) or `h265`, which keeps the resolution and colors of UHD. Older versions ignore it. |
 | `cut` | Optional. `0` keeps the whole recording: commercials aren't searched for, and editing marks don't count. |
 | `quality` | Optional, since 0.27.0. `low`, `medium` (default) or `high`, see the README. Older versions ignore it and create larger files. |
 | `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
 
 The reply is an [export](#get-apiexports). If this recording is already being exported or waiting, it is the existing one.
 
-Errors: `400 bad_quality`, `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
+Errors: `400 bad_quality`, `400 bad_codec`, `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
 
 ### GET /api/exports
 
@@ -915,7 +916,7 @@ Errors have a status other than 200 and this body:
 | 500 | `cant_delete` | VDR can't delete the recording |
 | 500 | `cant_write` | VDR can't write to the directory for exports |
 | 500 | `unreadable` | The recording's index can't be read |
-| 501 | `no_encoder` | No usable encoder, see `/status`. For exports: FFmpeg has no libx264 |
+| 501 | `no_encoder` | No usable encoder, see `/status`. For exports: FFmpeg has no libx264 or libx265 |
 | 501 | `no_export_directory` | The plugin has been started without `--export` |
 | 501 | `old_format` | Recordings made by VDR versions before 1.7 can't be streamed or exported |
 | 503 | `too_many_exports` | 50 recordings are already waiting |

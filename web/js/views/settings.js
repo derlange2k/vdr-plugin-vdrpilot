@@ -75,10 +75,16 @@ function remote() {
 }
 
 function recordings() {
+  const format = h('div');
+  const update = () => render(format, group(t('Export als MKV'), [
+    row(t('Videoformat'), select([['h264', 'H.264/MPEG-4-AVC'], ['h265', 'H.265/HEVC']], settings.exportCodec, (value) => { store.set('exportCodec', value); update(); })),
+    row(t('Qualität'), select([['low', t('Niedrig')], ['medium', t('Mittel')], ['high', t('Qualität: Hoch')]], settings.exportQuality, (value) => store.set('exportQuality', value))),
+  ], settings.exportCodec === 'h265'
+    ? t('Der VDR begrenzt die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf etwa 28 %, mittel auf 42 % und hoch auf 60 %. UHD und HDR bleiben erhalten, die Umwandlung dauert dann aber deutlich länger. Das braucht das Plugin vdrpilot ab Version 0.28.')
+    : t('Der VDR begrenzt die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf etwa 40 %, mittel auf 60 % und hoch auf 85 %. UHD wird auf 1080p verkleinert.')));
+  update();
   return {
-    element: screen(t('Aufnahmen'), group(t('Export als MKV'),
-      [row(t('Qualität'), select([['low', t('Niedrig')], ['medium', t('Mittel')], ['high', t('Qualität: Hoch')]], settings.exportQuality, (value) => store.set('exportQuality', value)))],
-      t('Eine Sendung hat eine viel niedrigere Bitrate als eine Blu-ray. Deshalb begrenzt der VDR die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf 40 %, mittel auf 60 % und hoch auf 85 %. Das braucht das Plugin vdrpilot ab Version 0.27.')), group(undefined,
+    element: screen(t('Aufnahmen'), format, group(undefined,
       [toggle(t('Werbung entfernen'), settings.removesCommercials, (on) => store.set('removesCommercials', on))],
       t('Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die MKV-Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.'))),
   };

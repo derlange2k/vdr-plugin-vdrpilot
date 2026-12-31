@@ -223,15 +223,15 @@ the directory where the files shall go:
   vdr -P "vdrpilot --export=/srv/video/export"
 
 The user that runs VDR must be allowed to write there. Then the app and the web app
-offer "Export as MKV" for every recording. Nothing but FFmpeg with libx264 is needed, and
-the recording itself isn't changed.
+offer "Export as MKV" for every recording. Nothing but FFmpeg with libx264
+(and libx265 for H.265) is needed, and the recording itself isn't changed.
 
 Exporting runs in the background with the lowest priority, one recording at a time. It
 uses the processor and not the graphics card, so depending on the computer it may take
 longer than the recording itself. VDR doesn't shut down in the meantime by itself. If it
 is stopped nevertheless, the export has to be started again.
 
-The syslog shows what has been found, the settings of the filters and of x264, the audio
+The syslog shows what has been found, the settings of the filters and the encoder, the audio
 tracks, the progress and the result, in lines with "vdrpilot: export:".
 
 Commercials are found like this:
@@ -257,13 +257,18 @@ lower bit rate than a Blu-ray, and the result can't look better than the recordi
 bit rate is not only determined by the picture (CRF), but also limited to a part of the
 recording's, which is measured before:
 
-  Low       CRF 26, at most 40 % of the recording's bit rate
-  Medium    CRF 23, at most 60 % (default)
-  High      CRF 20, at most 85 %
+            H.264 (default)          H.265
+  Low       CRF 26, at most 40 %     CRF 28, at most 28 %
+  Medium    CRF 23, at most 60 %     CRF 25, at most 42 %    (default)
+  High      CRF 20, at most 85 %     CRF 22, at most 60 %
 
-This applies to H.264. MPEG-2, as used by SD channels, needs more data for the same
-quality, so only 60 % of these values are allowed then, and 130 % for HEVC. It is 40 % of
-that for UHD, which becomes 1080 lines.
+This applies to recordings in H.264. MPEG-2, as used by SD channels, needs more data for
+the same quality, so only 60 % of these values are allowed then, and 130 % for HEVC. It is
+40 % of that if UHD is reduced to 1080 lines.
+
+The settings also offer the choice between H.264 and H.265 (HEVC). H.265 creates smaller
+files and keeps the resolution of UHD, but not every device can play it. UHD takes several
+times as long as 1080 lines.
 
 The format of the files:
 
@@ -274,10 +279,14 @@ The format of the files:
             576 lines:  without black bars, square pixels, 720 (4:3: 640) pixels wide,
                         level 3.1
             UHD is reduced to 1080 lines and normal colors
+            H.265: x265, preset medium. UHD keeps its resolution and all recordings
+            their colors, with 10 bits and HDR (HLG or PQ) if they have it. This needs a
+            libx265 with support for 10 bits, otherwise such recordings are converted to
+            normal colors and UHD is reduced
   Sound     Dolby Digital is copied. Anything else is converted to Dolby Digital, stereo
             with 192 kbit/s. German first, and one more language if there is one
   Name      Title.Episode.German.720p.HDTV.x264-VDR.mkv, only with letters, digits, dots
-            and the hyphen. The date is added if the file already exists
+            and the hyphen. With H.265 it ends in .x265-VDR, UHD is .2160p.UHDTV[.HDR]. The date is added if the file already exists
 
 AirPlay
 -------
@@ -466,7 +475,7 @@ done.
   POST   /api/recordings/<id>/play      Optional ?from=begin
   POST   /api/recordings/<id>/export    Export without commercials as MKV. Optional:
                                         ?cut=0 (keep everything)
-                                        &quality=low|medium|high
+                                        &quality=low|medium|high&codec=h264|h265
   GET    /api/exports                   State of the exports
   DELETE /api/exports/<export>          Cancel an export
   POST   /api/key/<key>                 Like SVDRP's HITK, e.g. Up or Volume+
@@ -490,7 +499,7 @@ itself (setup "DVB/Update channels"), it still does so after they have been edit
 VDR assigns new ids when it is restarted. DELETE, play and export therefore
 accept an optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
-More errors: 400 bad_timer, bad_quality, bad_time, bad_text, bad_channel, bad_group, bad_position,
+More errors: 400 bad_timer, bad_quality, bad_codec, bad_time, bad_text, bad_channel, bad_group, bad_position,
 bad_line, no_channels, 409 duplicate_channel, channel_used, last_channel, 500 no_backup,
 413 bad_body, 404 unknown_key, unknown_timer,
 unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,

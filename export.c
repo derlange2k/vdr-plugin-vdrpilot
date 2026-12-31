@@ -3,7 +3,7 @@
  *
  * See the README file for copyright information and how to reach the author.
  *
- * The format: x264 at 25 pictures per second, square pixels, Dolby Digital sound. The quality
+ * The format: x264 or x265 at 25 pictures per second, square pixels, Dolby Digital sound. The quality
  * is constant, but the bit rate is limited to a part of what the broadcast has.
  */
 
@@ -41,17 +41,18 @@
 
 struct QualitySettings {
   const char *name;
-  const char *crf;      // no decimal point, because of the locale
+  const char *crf;      // of x264, no decimal point because of the locale
   int percent;          // highest bit rate compared to a broadcast in H.264
-  const char *deblock;
+  const char *deblock;  // of x264
+  const char *crf265;   // of x265, whose scale is different
   };
 
 // Broadcasts have a far lower bit rate than for instance a Blu-ray. A better quality than
 // theirs is impossible, the encoder would only preserve their artefacts at great expense.
 static const QualitySettings Qualities[] = {
-  { "low",    "26", 40, "0,0" },
-  { "medium", "23", 60, "0,0" },
-  { "high",   "20", 85, "-1,-1" },
+  { "low",    "26", 40, "0,0",   "28" },
+  { "medium", "23", 60, "0,0",   "25" },
+  { "high",   "20", 85, "-1,-1", "22" },
   };
 
 static const QualitySettings &Settings(ExportQuality Quality) { return Qualities[int(Quality)]; }
@@ -69,12 +70,25 @@ bool ParseExportQuality(const std::string &Name, ExportQuality &Quality)
   return false;
 }
 
+bool ParseExportCodec(const std::string &Name, ExportCodec &Codec)
+{
+  if (Name == "h264")
+     Codec = ExportCodec::h264;
+  else if (Name == "h265")
+     Codec = ExportCodec::h265;
+  else
+     return Name.empty();
+  return true;
+}
+
 // The highest bit rate for the result, or 0 if the one of the recording is unknown.
-static int64_t MaxBitRate(ExportQuality Quality, int64_t Source, AVCodecID Codec, int Height)
+static int64_t MaxBitRate(ExportQuality Quality, int64_t Source, AVCodecID Codec, bool Reduced, ExportCodec Target)
 {
   // How much H.264 needs for the same quality:
   int percent = Codec == AV_CODEC_ID_MPEG2VIDEO ? 60 : Codec == AV_CODEC_ID_HEVC ? 130 : 100;
-  if (Height > 1440)
+  if (Target == ExportCodec::h265)
+     percent = percent * 7 / 10;
+  if (Reduced)
      percent = percent * 2 / 5; // UHD, only a quarter of the pixels remains
   return Source > 0 ? std::max<int64_t>(400000, Source * percent / 100 * Settings(Quality).percent / 100) : 0;
 }
@@ -175,10 +189,12 @@ std::string ExportName::Get(void) const
   if (fullScreen)
      name += ".FS";
   if (height >= 720)
-     name += "." + std::to_string(height) + "p.HDTV";
+     name += "." + std::to_string(height) + (height > 1080 ? "p.UHDTV" : "p.HDTV");
   else
      name += ".dTV";
-  return name + ".x264-VDR";
+  if (hdr)
+     name += ".HDR";
+  return name + (codec == ExportCodec::h265 ? ".x265-VDR" : ".x264-VDR");
 }
 
 // --- Sound -----------------------------------------------------------------
@@ -240,7 +256,7 @@ static std::vector<Track> SelectTracks(const AVFormatContext *Input)
 static thread_local std::string *Captured = NULL;
 static thread_local int CapturedLevel = AV_LOG_WARNING;
 
-// Collects the messages of FFmpeg and x264 in this thread, which say more than the error
+// Collects the messages of FFmpeg and its encoders in this thread, which say more than the error
 // codes. The callback belongs to the whole process, so it is only used after a failure.
 class LogCapture {
 private:
@@ -360,13 +376,44 @@ constexpr AVRational MkvWriter::TIMEBASE;
 
 struct OutputFormat {
   int width, height;
-  int release;        // 576, 720 or 1080
+  int release;        // 576, 720, 1080 or 2160
   bool fullScreen;
   AVRational fps;
   AVColorSpace colorspace;
   ExportQuality quality;
   int64_t maxBitRate; // 0 if only the level limits it
+  ExportCodec codec;
+  // If the colors are kept, otherwise they are converted to normal ones with 8 bits:
+  bool sourceColors;
+  AVPixelFormat pixels;
+  AVColorPrimaries primaries;
+  AVColorTransferCharacteristic transfer;
+  bool Hdr(void) const { return transfer == AVCOL_TRC_ARIB_STD_B67 || transfer == AVCOL_TRC_SMPTE2084; }
 };
+
+static const char *EncoderName(ExportCodec Codec) { return Codec == ExportCodec::h265 ? "libx265" : "libx264"; }
+
+static bool EncoderSupports(ExportCodec Codec, AVPixelFormat Pixels)
+{
+  const AVCodec *codec = avcodec_find_encoder_by_name(EncoderName(Codec));
+  std::unique_ptr<AVCodecContext, void (*)(AVCodecContext *)> c(codec ? avcodec_alloc_context3(codec) : NULL, [](AVCodecContext *c) { avcodec_free_context(&c); });
+  if (!c)
+     return false;
+#if LIBAVCODEC_VERSION_MAJOR >= 62
+  const void *formats = NULL;
+  int count = 0;
+  if (avcodec_get_supported_config(c.get(), codec, AV_CODEC_CONFIG_PIX_FORMAT, 0, &formats, &count) < 0 || !formats)
+     return false;
+  const AVPixelFormat *begin = static_cast<const AVPixelFormat *>(formats);
+  return std::find(begin, begin + count, Pixels) != begin + count;
+#else
+  for (const AVPixelFormat *p = codec->pix_fmts; p && *p != AV_PIX_FMT_NONE; p++) {
+      if (*p == Pixels)
+         return true;
+      }
+  return false;
+#endif
+}
 
 static double PixelAspect(int Width, int Height, AVRational Sar)
 {
@@ -383,14 +430,31 @@ static double PixelAspect(int Width, int Height, AVRational Sar)
   return sar;
 }
 
-static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond)
+static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond, const AVCodecParameters *Video, ExportCodec Codec)
 {
   OutputFormat f;
-  f.release = Shape.height >= 1080 ? 1080 : Shape.height >= 720 ? 720 : 576;
+  f.codec = Codec;
+  f.pixels = AV_PIX_FMT_YUV420P;
+  f.primaries = AVCOL_PRI_UNSPECIFIED;
+  f.transfer = AVCOL_TRC_UNSPECIFIED;
+  f.sourceColors = false;
+  if (Codec == ExportCodec::h265 && Video) {
+     const AVPixelFormat pixels = Video->format == AV_PIX_FMT_YUV420P10 || Video->format == AV_PIX_FMT_YUV420P12 ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P;
+     if (EncoderSupports(Codec, pixels)) {
+        f.sourceColors = true;
+        f.pixels = pixels;
+        f.primaries = Video->color_primaries;
+        f.transfer = Video->color_trc;
+        }
+     }
+  // Without support for 10 bits, UHD is reduced together with its colors:
+  const bool uhd = Shape.height > 1440;
+  const bool reduced = uhd && !f.sourceColors;
+  f.release = uhd && !reduced ? 2160 : Shape.height >= 1080 ? 1080 : Shape.height >= 720 ? 720 : 576;
   if (f.release == 720)
      Shape.left = Shape.top = Shape.right = Shape.bottom = 0; // must neither be cropped nor scaled
   const double sar = PixelAspect(Shape.width, Shape.height, Shape.sar);
-  const int factor = Shape.height > 1440 ? 2 : 1; // UHD
+  const int factor = reduced ? 2 : 1;
   const double w = Shape.width * (1 - Shape.left - Shape.right) * sar / factor;
   const double h = Shape.height * (1 - Shape.top - Shape.bottom) / factor;
   f.fullScreen = w / h < 1.66;
@@ -405,6 +469,10 @@ static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond)
   const double fps = FramesPerSecond > 0 ? FramesPerSecond : 25;
   f.fps = fabs(fps - 24) < 0.1 ? AVRational{ 24000, 1001 } : fabs(fps - 30) < 0.5 || fabs(fps - 60) < 1 ? AVRational{ 30000, 1001 } : AVRational{ 25, 1 };
   f.colorspace = factor > 1 || (Shape.colorspace == AVCOL_SPC_UNSPECIFIED && f.release >= 720) ? AVCOL_SPC_BT709 : Shape.colorspace;
+  if (!f.sourceColors && f.colorspace == AVCOL_SPC_BT709) {
+     f.primaries = AVCOL_PRI_BT709;
+     f.transfer = AVCOL_TRC_BT709;
+     }
   return f;
 }
 
@@ -428,8 +496,10 @@ private:
   HdrConverter hdr;
   std::string error;
   std::string description;   // of the filters
-  bool described = false;    // x264's settings are in the log
+  bool described = false;    // the encoder's settings are in the log
   int Start(void);
+  void SetX264(AVCodecContext *Context) const;
+  void SetX265(AVCodecContext *Context) const;
   int StartGraph(void);
   bool BuildGraph(const AVFrame *Frame);
   bool Drain(void);
@@ -460,36 +530,43 @@ bool PictureEncoder::Open(void)
 
 int PictureEncoder::Start(void)
 {
-  const AVCodec *codec = avcodec_find_encoder_by_name("libx264");
+  const AVCodec *codec = avcodec_find_encoder_by_name(EncoderName(format.codec));
   encoder.reset(codec ? avcodec_alloc_context3(codec) : NULL);
   if (!encoder)
      return AVERROR_ENCODER_NOT_FOUND;
-  const bool hd = format.release >= 720;
   AVCodecContext *c = encoder.get();
   c->log_level_offset = AV_LOG_INFO - AV_LOG_ERROR; // errors only
   c->width = format.width;
   c->height = format.height;
   c->sample_aspect_ratio = AVRational{ 1, 1 };
-  c->pix_fmt = AV_PIX_FMT_YUV420P;
+  c->pix_fmt = format.pixels;
   c->framerate = format.fps;
   c->time_base = av_inv_q(format.fps);
   c->gop_size = int(lrint(10 * av_q2d(format.fps)));
   c->keyint_min = int(lrint(av_q2d(format.fps)));
   c->colorspace = format.colorspace;
-  if (format.colorspace == AVCOL_SPC_BT709) {
-     c->color_primaries = AVCOL_PRI_BT709;
-     c->color_trc = AVCOL_TRC_BT709;
-     }
+  c->color_primaries = format.primaries;
+  c->color_trc = format.transfer;
   c->color_range = AVCOL_RANGE_MPEG;
   c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-  // What the level allows for High Profile:
-  c->rc_max_rate = hd ? 62500000 : 17500000;
-  c->rc_buffer_size = hd ? 78125000 : 17500000;
+  if (format.codec == ExportCodec::h265)
+     SetX265(c);
+  else
+     SetX264(c);
   if (format.maxBitRate > 0) {
      // A large buffer, so that difficult scenes may still have more than others:
      c->rc_max_rate = std::min<int64_t>(c->rc_max_rate, format.maxBitRate);
      c->rc_buffer_size = int(std::min<int64_t>(c->rc_buffer_size, 5 * c->rc_max_rate));
      }
+  return avcodec_open2(c, codec, NULL);
+}
+
+void PictureEncoder::SetX264(AVCodecContext *c) const
+{
+  const bool hd = format.release >= 720;
+  // What the level allows for High Profile:
+  c->rc_max_rate = hd ? 62500000 : 17500000;
+  c->rc_buffer_size = hd ? 78125000 : 17500000;
   // Directly, because newer versions of FFmpeg confuse some of them with their own options:
   av_opt_set(c->priv_data, "preset", "slow", 0);
   av_opt_set(c->priv_data, "crf", Settings(format.quality).crf, 0);
@@ -498,7 +575,16 @@ int PictureEncoder::Start(void)
   av_opt_set(c->priv_data, "level", hd ? "41" : "31", 0);
   if (hd)
      av_opt_set(c->priv_data, "x264-params", ((format.height > 864 ? "ref=4" : "ref=5") + std::string(":bframes=3:me=umh:deblock=") + Settings(format.quality).deblock).c_str(), 0);
-  return avcodec_open2(c, codec, NULL);
+}
+
+void PictureEncoder::SetX265(AVCodecContext *c) const
+{
+  // What the levels 5, 4 and 3 allow in the Main tier. x265 finds out the level by itself.
+  c->rc_max_rate = c->rc_buffer_size = format.release > 1080 ? 25000000 : format.release >= 720 ? 12000000 : 6000000;
+  // The slower presets would take days for UHD:
+  av_opt_set(c->priv_data, "preset", "medium", 0);
+  av_opt_set(c->priv_data, "crf", Settings(format.quality).crf265, 0);
+  av_opt_set(c->priv_data, "x265-params", "open-gop=0:log-level=error", 0);
 }
 
 void PictureEncoder::BeginPart(int64_t Length)
@@ -562,7 +648,7 @@ bool PictureEncoder::BuildGraph(const AVFrame *Frame)
      d += ",scale=" + std::to_string(sw) + ":" + std::to_string(sh) + ":flags=spline+accurate_rnd+full_chroma_int";
   if (sw != format.width || sh != format.height)
      d += ",pad=" + std::to_string(format.width) + ":" + std::to_string(format.height) + ":" + std::to_string(((format.width - sw) / 2) & ~1) + ":" + std::to_string(((format.height - sh) / 2) & ~1);
-  d += ",setsar=1,format=yuv420p,buffersink";
+  d += std::string(",setsar=1,format=") + av_get_pix_fmt_name(format.pixels) + ",buffersink";
 
   PilotLog(PLOG_INFO, "export: filters %s", d.c_str());
   description = d;
@@ -594,9 +680,12 @@ bool PictureEncoder::Encode(const AVFrame *Frame)
            packet->duration = 1;
            if (!described) {
               described = true;
-              // x264 writes its version and all of its settings into the first picture.
-              const std::string data(reinterpret_cast<const char *>(packet->data), std::min(packet->size, 4096));
-              const size_t begin = data.find("x264 - core");
+              // The encoders write their version and all of their settings into the first picture
+              // or the header.
+              const bool h265 = format.codec == ExportCodec::h265;
+              const uint8_t *p = h265 ? encoder->extradata : packet->data;
+              const std::string data(p ? reinterpret_cast<const char *>(p) : "", p ? std::min(h265 ? encoder->extradata_size : packet->size, 4096) : 0);
+              const size_t begin = data.find(h265 ? "x265 (build" : "x264 - core");
               if (begin != std::string::npos)
                  PilotLog(PLOG_INFO, "export: %s", data.substr(begin, data.find('\0', begin) - begin).c_str());
               }
@@ -635,7 +724,7 @@ bool PictureEncoder::Drain(void)
 
 bool PictureEncoder::Push(FramePtr Frame)
 {
-  if (HdrConverter::Needed(Frame.get())) {
+  if (!format.sourceColors && HdrConverter::Needed(Frame.get())) {
      FramePtr converted = hdr.Convert(Frame.get());
      if (!converted) {
         error = "out of memory";
@@ -715,9 +804,9 @@ std::string Exporter::Add(const ExportRequest &Request, std::string &Code, std::
      Error = "VDR can't write to the directory " + directory;
      return "";
      }
-  if (!avcodec_find_encoder_by_name("libx264")) {
+  if (!avcodec_find_encoder_by_name(EncoderName(Request.codec))) {
      Code = "no_encoder";
-     Error = "this FFmpeg has no libx264";
+     Error = std::string("this FFmpeg has no ") + EncoderName(Request.codec);
      return "";
      }
   std::lock_guard<std::mutex> lock(mutex);
@@ -950,14 +1039,14 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
       }
 
   PictureShape shape = List.shape;
-  OutputFormat format = SelectFormat(shape, Job.request.framesPerSecond);
-  format.quality = Job.request.quality;
-  AVCodecID codec = AV_CODEC_ID_NONE;
-  for (unsigned i = 0; i < demuxer.Input()->nb_streams && codec == AV_CODEC_ID_NONE; i++) {
+  const AVCodecParameters *video = NULL;
+  for (unsigned i = 0; i < demuxer.Input()->nb_streams && !video; i++) {
       if (demuxer.Input()->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
-         codec = demuxer.Input()->streams[i]->codecpar->codec_id;
+         video = demuxer.Input()->streams[i]->codecpar;
       }
-  format.maxBitRate = MaxBitRate(format.quality, sourceBitRate, codec, shape.height);
+  OutputFormat format = SelectFormat(shape, Job.request.framesPerSecond, video, Job.request.codec);
+  format.quality = Job.request.quality;
+  format.maxBitRate = MaxBitRate(format.quality, sourceBitRate, video ? video->codec_id : AV_CODEC_ID_NONE, shape.height > 1440 && format.release <= 1080, format.codec);
   ExportName name;
   name.title = Job.request.title;
   name.shortText = Job.request.shortText;
@@ -966,6 +1055,8 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   name.dual = tracks.size() > 1;
   name.fullScreen = format.fullScreen;
   name.height = format.release;
+  name.hdr = format.Hdr();
+  name.codec = format.codec;
   auto exists = [](const std::string &File) { return access(File.c_str(), F_OK) == 0; };
   std::string file = directory + "/" + name.Get() + ".mkv";
   if (exists(file)) {
@@ -1015,8 +1106,10 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
                   shape.width, shape.height, (long long)(sourceBitRate / 1000), shape.sar.num, shape.sar.den, Decimal(Job.request.framesPerSecond, 2).c_str(),
                   Decimal(100 * List.shape.left, 1).c_str(), Decimal(100 * List.shape.top, 1).c_str(), Decimal(100 * List.shape.right, 1).c_str(), Decimal(100 * List.shape.bottom, 1).c_str());
       }
-  PilotLog(PLOG_INFO, "export: -> libx264 %dx%d, %d/%d pictures per second, preset slow, quality %s: CRF %s, at most %lld kbit/s, High Profile, level %s", format.width, format.height, format.fps.num, format.fps.den,
-           Settings(format.quality).name, Settings(format.quality).crf, (long long)(pictures.Encoder()->rc_max_rate / 1000), format.release >= 720 ? "4.1" : "3.1");
+  const bool h265 = format.codec == ExportCodec::h265;
+  PilotLog(PLOG_INFO, "export: -> %s %dx%d %s%s, %d/%d pictures per second, preset %s, quality %s: CRF %s, at most %lld kbit/s", EncoderName(format.codec), format.width, format.height,
+           av_get_pix_fmt_name(format.pixels), format.Hdr() ? " HDR" : "", format.fps.num, format.fps.den, h265 ? "medium" : "slow",
+           Settings(format.quality).name, h265 ? Settings(format.quality).crf265 : Settings(format.quality).crf, (long long)(pictures.Encoder()->rc_max_rate / 1000));
   for (auto &t : tracks)
       PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
                t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");
