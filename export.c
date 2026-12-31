@@ -358,6 +358,9 @@ struct ExportEncoder {
   bool hardware = false;
   bool lowPower = false;   // VAAPI low power entry point (newer Intel GPUs)
   std::shared_ptr<AVBufferRef> device; // VAAPI only
+  // Some drivers round the size up to a multiple of 16 or 64 and don't tell the player to
+  // hide the additional pixels, so that has to be corrected:
+  int trimRight = 0, trimBottom = 0;
   std::string header;      // the parameter sets, if the encoder only has them in its pictures
 };
 
@@ -477,6 +480,7 @@ private:
   Output output;
   CodecPtr encoder;
   BufferPtr surfaces;        // on the graphics card
+  FilterPtr trim;            // see ExportEncoder
   GraphPtr graph;
   AVFilterContext *source = NULL, *sink = NULL;
   int width = 0, height = 0, pixels = -1;
@@ -492,6 +496,7 @@ private:
   void SetX264(AVCodecContext *Context) const;
   void SetX265(AVCodecContext *Context) const;
   int SetHardware(AVCodecContext *Context);
+  int StartTrim(AVCodecID Codec);
   AVPixelFormat Pixels(void) const;
   bool EncodeUploaded(AVFrame *Frame);
   int StartGraph(void);
@@ -546,6 +551,8 @@ int PictureEncoder::Start(void)
      int r = SetHardware(c);
      if (r >= 0)
         r = avcodec_open2(c, codec, NULL);
+     if (r >= 0 && (format.encoder.trimRight || format.encoder.trimBottom))
+        r = StartTrim(codec->id);
      if (r >= 0 && !c->extradata && !format.encoder.header.empty()) {
         const std::string &h = format.encoder.header;
         c->extradata = static_cast<uint8_t *>(av_mallocz(h.size() + AV_INPUT_BUFFER_PADDING_SIZE));
@@ -643,6 +650,23 @@ int PictureEncoder::SetHardware(AVCodecContext *c)
   else if (name.find("_qsv") != std::string::npos)
      av_opt_set(c->priv_data, "preset", "slower", 0);
   return 0;
+}
+
+int PictureEncoder::StartTrim(AVCodecID Codec)
+{
+  const AVBitStreamFilter *filter = av_bsf_get_by_name(Codec == AV_CODEC_ID_HEVC ? "hevc_metadata" : "h264_metadata");
+  AVBSFContext *f = NULL;
+  int r = filter ? av_bsf_alloc(filter, &f) : AVERROR_BSF_NOT_FOUND;
+  if (r < 0)
+     return r;
+  trim.reset(f);
+  f->par_in->codec_type = AVMEDIA_TYPE_VIDEO;
+  f->par_in->codec_id = Codec;
+  av_opt_set_int(f->priv_data, "crop_left", 0, 0);
+  av_opt_set_int(f->priv_data, "crop_top", 0, 0);
+  av_opt_set_int(f->priv_data, "crop_right", format.encoder.trimRight, 0);
+  av_opt_set_int(f->priv_data, "crop_bottom", format.encoder.trimBottom, 0);
+  return av_bsf_init(f);
 }
 
 // Moves the picture to the graphics card first, if necessary.
@@ -753,6 +777,15 @@ bool PictureEncoder::Encode(const AVFrame *Frame)
   PacketPtr packet(av_packet_alloc());
   while (r >= 0) {
         r = avcodec_receive_packet(encoder.get(), packet.get());
+        if (r >= 0 && trim) {
+           int t = av_bsf_send_packet(trim.get(), packet.get());
+           if (t >= 0)
+              t = av_bsf_receive_packet(trim.get(), packet.get()); // always one for one
+           if (t < 0) {
+              error = "can't correct the size of the picture: " + AvError(t);
+              return false;
+              }
+           }
         if (r >= 0) {
            packet->duration = 1;
            if (!described && !test && !format.encoder.hardware) {
@@ -914,7 +947,7 @@ static bool TestEncoder(OutputFormat &Format, std::string &Reason)
         return false;
         }
      }
-  // Some drivers forget to tell that the size isn't a multiple of 16:
+  // Is the size right? See ExportEncoder.
   const AVCodec *codec = avcodec_find_decoder(id);
   CodecPtr decoder(codec ? avcodec_alloc_context3(codec) : NULL);
   AVCodecParameters *par = avcodec_parameters_alloc();
@@ -934,7 +967,19 @@ static bool TestEncoder(OutputFormat &Format, std::string &Reason)
       while (avcodec_receive_frame(decoder.get(), f.get()) >= 0) {
             pictures++;
             if (f->width != Format.width || f->height != Format.height) {
-               Reason = "the driver encodes " + std::to_string(f->width) + "x" + std::to_string(f->height) + " instead of " + std::to_string(Format.width) + "x" + std::to_string(Format.height);
+               ExportEncoder &e = Format.encoder;
+               const int right = decoder->coded_width - Format.width, bottom = decoder->coded_height - Format.height;
+               if (e.hardware && !e.trimRight && !e.trimBottom && right >= 0 && bottom >= 0 && right < 128 && bottom < 128 && right + bottom > 0) {
+                  e.trimRight = right;
+                  e.trimBottom = bottom;
+                  if (TestEncoder(Format, Reason))
+                     return true;
+                  e.trimRight = e.trimBottom = 0;
+                  Reason = ", correcting this failed: " + Reason;
+                  }
+               else
+                  Reason = "";
+               Reason = "the driver encodes " + std::to_string(f->width) + "x" + std::to_string(f->height) + " instead of " + std::to_string(Format.width) + "x" + std::to_string(Format.height) + Reason;
                return false;
                }
             }
@@ -971,12 +1016,14 @@ static bool FindEncoder(OutputFormat &Format, bool Hardware, const std::string &
          for (const std::string &node : RenderNodes(Device, reason)) {
              if (!(e.device = OpenRenderNode(node, reason)))
                 continue;
-             for (bool low : { false, true }) {
-                 e.lowPower = low;
-                 if (TestEncoder(Format, reason))
-                    return true;
-                 }
-             reason = node + ": " + reason;
+             std::string normal, low;
+             if (TestEncoder(Format, normal))
+                return true;
+             e.lowPower = true; // the only mode of some Intel GPUs
+             if (TestEncoder(Format, low))
+                return true;
+             e.lowPower = false;
+             reason = node + ": " + normal + "; in low power mode: " + low;
              }
          }
       else if (TestEncoder(Format, reason))
@@ -987,11 +1034,12 @@ static bool FindEncoder(OutputFormat &Format, bool Hardware, const std::string &
   return false;
 }
 
-static OutputFormat TestFormat(ExportCodec Codec, AVPixelFormat Pixels)
+// Lines is 720, 1080 or 2160.
+static OutputFormat TestFormat(ExportCodec Codec, AVPixelFormat Pixels, int Lines)
 {
   OutputFormat f;
-  f.width = 1280;
-  f.height = f.release = 720;
+  f.width = Lines * 16 / 9;
+  f.height = f.release = Lines;
   f.fullScreen = false;
   f.fps = AVRational{ 25, 1 };
   f.colorspace = AVCOL_SPC_BT709;
@@ -1013,7 +1061,8 @@ std::vector<Exporter::Ability> Exporter::Abilities(void)
   if (abilities.empty()) {
      for (bool hardware : { false, true }) {
          for (ExportCodec codec : { ExportCodec::h264, ExportCodec::h265 }) {
-             OutputFormat format = TestFormat(codec, AV_PIX_FMT_YUV420P);
+             // Hardware depends on the size, and it is fast enough to try the real ones:
+             OutputFormat format = TestFormat(codec, AV_PIX_FMT_YUV420P, hardware ? 1080 : 720);
              Ability a = { hardware, codec, "" };
              if (FindEncoder(format, hardware, device, a.problem))
                 a.problem = "";
@@ -1021,10 +1070,10 @@ std::vector<Exporter::Ability> Exporter::Abilities(void)
                 a.problem = "test encoding failed";
              std::string result = a.problem.empty() ? "ok, " + format.encoder.name : a.problem;
              if (a.problem.empty() && codec == ExportCodec::h265) {
-                OutputFormat deep = TestFormat(codec, AV_PIX_FMT_YUV420P10);
+                OutputFormat deep = TestFormat(codec, AV_PIX_FMT_YUV420P10, hardware ? 2160 : 720);
                 std::string reason;
                 bool ok = (hardware || SoftwareSupports(codec, deep.pixels)) && FindEncoder(deep, hardware, device, reason);
-                result += ok ? ", 8 and 10 bits" : ", only 8 bits, so recordings with 10 bits lose HDR and UHD";
+                result += ok ? ", 8 and 10 bits" : ", only 8 bits, so recordings with 10 bits lose HDR and UHD" + (reason.empty() ? "" : " (" + reason + ")");
                 }
              PilotLog(PLOG_INFO, "export: %s in %s: %s", codec == ExportCodec::h265 ? "H.265" : "H.264", hardware ? "hardware" : "software", result.c_str());
              abilities.push_back(a);
@@ -1334,7 +1383,7 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   OutputFormat format = SelectFormat(shape, Job.request.framesPerSecond, video, Job.request.codec, [&](AVPixelFormat Pixels) {
     if (!hardware)
        return SoftwareSupports(Job.request.codec, Pixels);
-    OutputFormat f = TestFormat(Job.request.codec, Pixels);
+    OutputFormat f = TestFormat(Job.request.codec, Pixels, shape.height > 1440 ? 2160 : 1080);
     std::string reason;
     if (FindEncoder(f, true, device, reason))
        return true;
@@ -1346,8 +1395,12 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   const int64_t usual = !hardware ? 0 : shape.height > 1440 ? 20000000 : shape.height >= 720 ? 9000000 : 4000000;
   format.maxBitRate = MaxBitRate(format.quality, sourceBitRate > 0 ? sourceBitRate : usual, video ? video->codec_id : AV_CODEC_ID_NONE, shape.height > 1440 && format.release <= 1080, format.codec);
   if (hardware) {
-     if (!FindEncoder(format, true, device, Error))
+     if (!FindEncoder(format, true, device, Error)) {
+        Error = std::to_string(format.width) + "x" + std::to_string(format.height) + " " + av_get_pix_fmt_name(format.pixels) + ": " + Error;
         return false;
+        }
+     if (format.encoder.trimRight || format.encoder.trimBottom)
+        PilotLog(PLOG_INFO, "export: the driver adds %d columns and %d rows to the picture, which are hidden", format.encoder.trimRight, format.encoder.trimBottom);
      }
   else
      format.encoder.name = SoftwareEncoder(format.codec);

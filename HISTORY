@@ -272,3 +272,11 @@ VDR Plugin 'vdrpilot' Revision History
 2026-12-31: Version 0.29.3
 
 - Web app: the details of a recording show its average bit rate.
+
+2026-12-31: Version 0.29.4
+
+- Exports with hardware: some drivers round the size of the picture up without telling the
+  player, which is corrected now.
+- The encoders in hardware are tested with 1080 and, for 10 bits, 2160 lines at startup.
+- If VAAPI fails, the log shows the reasons for both of its modes. Before, the one that
+  matters was missing.

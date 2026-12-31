@@ -47,6 +47,7 @@ struct AvDeleter {
   void operator()(SwrContext *p) const { swr_free(&p); }
   void operator()(AVAudioFifo *p) const { av_audio_fifo_free(p); }
   void operator()(AVBufferRef *p) const { av_buffer_unref(&p); }
+  void operator()(AVBSFContext *p) const { av_bsf_free(&p); }
 };
 
 typedef std::unique_ptr<AVFrame, AvDeleter> FramePtr;
@@ -56,6 +57,7 @@ typedef std::unique_ptr<AVFilterGraph, AvDeleter> GraphPtr;
 typedef std::unique_ptr<SwrContext, AvDeleter> SwrPtr;
 typedef std::unique_ptr<AVAudioFifo, AvDeleter> FifoPtr;
 typedef std::unique_ptr<AVBufferRef, AvDeleter> BufferPtr;
+typedef std::unique_ptr<AVBSFContext, AvDeleter> FilterPtr;
 
 inline std::string AvError(int Error)
 {
