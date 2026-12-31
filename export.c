@@ -19,7 +19,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
-#include <regex>
 #include <vector>
 #if defined(__linux__)
 #include <sys/resource.h>
@@ -151,44 +150,11 @@ static std::string CleanName(const std::string &Utf8)
   return r;
 }
 
-// "S02E05", if the programme guide tells the season as well. Rest gets the text without it.
-static std::string Episode(const std::string &Text, std::string *Rest = NULL)
-{
-  static const std::regex Patterns[] = {
-    std::regex("\\bS([0-9]{1,2})[ /]?[EF]([0-9]{1,3})\\b", std::regex::icase),
-    std::regex("\\b([0-9]{1,2})\\. ?Staffel[^0-9.]{1,3}(?:Folge|Episode|Teil) ?([0-9]{1,3})\\b", std::regex::icase),
-    std::regex("\\bStaffel ?([0-9]{1,2})[^0-9.]{1,3}(?:Folge|Episode|Teil) ?([0-9]{1,3})\\b", std::regex::icase),
-    std::regex("\\b([0-9]{1,2})\\. ?Staffel[^0-9.]{1,3}([0-9]{1,3})\\. ?(?:Folge|Episode|Teil)\\b", std::regex::icase),
-    };
-  for (const std::regex &p : Patterns) {
-      std::smatch m;
-      if (std::regex_search(Text, m, p)) {
-         char s[32];
-         snprintf(s, sizeof(s), "S%02dE%02d", atoi(m[1].str().c_str()), atoi(m[2].str().c_str()));
-         if (Rest)
-            *Rest = m.prefix().str() + " " + m.suffix().str();
-         return s;
-         }
-      }
-  return "";
-}
-
 std::string ExportName::Get(void) const
 {
   std::string name = CleanName(title);
   if (name.empty())
      name = "Aufnahme";
-  const std::string beginning = description.substr(0, 400);
-  std::string rest = shortText;
-  std::string episode = Episode(shortText, &rest);
-  if (episode.empty())
-     episode = Episode(beginning);
-  if (!episode.empty())
-     name += "." + episode;
-  // Some stations put a description or the genre there instead of an episode's title:
-  std::string text = CleanName(rest);
-  if (!text.empty() && text.size() <= 60 && text != name)
-     name += "." + text;
   if (name.size() > MAX_NAME)
      name.resize(name.find_last_of('.', MAX_NAME) != std::string::npos ? name.find_last_of('.', MAX_NAME) : MAX_NAME);
   if (withDate) {
@@ -207,7 +173,7 @@ std::string ExportName::Get(void) const
      name += ".dTV";
   if (hdr)
      name += ".HDR";
-  return name + (hardware ? ".H" : ".x") + (codec == ExportCodec::h265 ? "265-VDR" : "264-VDR");
+  return name + (codec == ExportCodec::h265 ? ".x265-VDR" : ".x264-VDR");
 }
 
 // --- Sound -----------------------------------------------------------------
@@ -1387,15 +1353,12 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
      format.encoder.name = SoftwareEncoder(format.codec);
   ExportName name;
   name.title = Job.request.title;
-  name.shortText = Job.request.shortText;
-  name.description = Job.request.description;
   name.start = Job.request.start;
   name.dual = tracks.size() > 1;
   name.fullScreen = format.fullScreen;
   name.height = format.release;
   name.hdr = format.Hdr();
   name.codec = format.codec;
-  name.hardware = hardware;
   auto exists = [](const std::string &File) { return access(File.c_str(), F_OK) == 0; };
   std::string file = directory + "/" + name.Get() + ".mkv";
   if (exists(file)) {

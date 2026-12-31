@@ -33,8 +33,6 @@ struct ExportRequest {
   double framesPerSecond = 25;
   time_t start = 0;             // of the recording, the client's key for it
   std::string title;            // from the programme guide, UTF-8
-  std::string shortText;
-  std::string description;
   CutRequest cut;
   ExportQuality quality = ExportQuality::medium;
   ExportCodec codec = ExportCodec::h264;
@@ -42,9 +40,9 @@ struct ExportRequest {
 };
 
 // The name of the file without its extension, for instance
-// "Tatort.Das.Wunder.von.Wolbeck.German.720p.HDTV.x264-VDR".
+// "Tatort.German.720p.HDTV.x264-VDR".
 struct ExportName {
-  std::string title, shortText, description;
+  std::string title;
   time_t start = 0;
   bool withDate = false;        // to tell it from an existing file
   bool dual = false;            // a second language
@@ -52,7 +50,6 @@ struct ExportName {
   int height = 0;               // 576, 720, 1080 or 2160
   bool hdr = false;
   ExportCodec codec = ExportCodec::h264;
-  bool hardware = false;        // not made with x264 or x265
   std::string Get(void) const;
 };
 

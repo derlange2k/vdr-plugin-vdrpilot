@@ -1644,8 +1644,6 @@ ApiReply cVdrApi::Export(int Id, const ApiRequest &Request)
     r.framesPerSecond = Recording->FramesPerSecond();
     r.start = Recording->Start();
     r.title = ToUtf8(Info->Title());
-    r.shortText = ToUtf8(Info->ShortText());
-    r.description = ToUtf8(Info->Description());
     if (r.title.empty()) {
        r.title = ToUtf8(Recording->Name());
        r.title.erase(0, r.title.rfind(FOLDERDELIMCHAR) + 1); // npos + 1 is 0

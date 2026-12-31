@@ -309,9 +309,9 @@ The format of the files:
             Hardware: the same sizes and colors, with a key picture every 4 seconds
   Sound     Dolby Digital is copied. Anything else is converted to Dolby Digital, stereo
             with 192 kbit/s. German first, and one more language if there is one
-  Name      Title.Episode.German.720p.HDTV.x264-VDR.mkv, only with letters, digits, dots
-            and the hyphen. With H.265 it ends in .x265-VDR, with hardware in .H264-VDR
-            or .H265-VDR. UHD is .2160p.UHDTV[.HDR]. The date is added if the file
+  Name      Title.German.720p.HDTV.x264-VDR.mkv, only with letters, digits, dots and the
+            hyphen. With H.265 it ends in .x265-VDR, no matter whether software or
+            hardware is used. UHD is .2160p.UHDTV[.HDR]. The date is added if the file
             already exists
 
 AirPlay
