@@ -6,7 +6,7 @@
  * Usage: pilot-test [-p port] [-e encoder] [-f full frame rate 1|2] [-s segment seconds] [-x max sessions]
  *                   [-c seconds] [-l count] [-m] [-r directory] [-F frames per second] [-t pid] file.ts...
  *        pilot-test -r directory [-F frames per second] -E target directory [-T title]
- *                   [-q low|medium|high] [-C h264|h265]
+ *                   [-q low|medium|high] [-C h264|h265] [-S software|hardware]
  * -c simulates a channel that is encrypted for the first seconds, -l lets the
  * first streams lose their tuner after two seconds. -m shows a menu in the pictures
  * from /grab.jpg, SIGUSR1 switches to the next channel.
@@ -139,7 +139,7 @@ static bool TestMenu(OsdImage &Osd)
   return true;
 }
 
-static int Export(const RecordingFiles &Files, const std::string &Directory, const std::string &Title, const std::string &Quality, const std::string &Codec)
+static int Export(const RecordingFiles &Files, const std::string &Directory, const std::string &Title, const std::string &Quality, const std::string &Codec, const std::string &Encoder)
 {
   Exporter exporter;
   exporter.SetDirectory(Directory);
@@ -148,8 +148,8 @@ static int Export(const RecordingFiles &Files, const std::string &Directory, con
   request.framesPerSecond = Files.framesPerSecond > 0 ? Files.framesPerSecond : 25;
   request.start = time(NULL);
   request.title = Title;
-  if (!ParseExportQuality(Quality, request.quality) || !ParseExportCodec(Codec, request.codec)) {
-     fprintf(stderr, "unknown quality or codec\n");
+  if (!ParseExportQuality(Quality, request.quality) || !ParseExportCodec(Codec, request.codec) || !ParseExportEncoder(Encoder, request.hardware)) {
+     fprintf(stderr, "unknown quality, codec or encoder\n");
      return 2;
      }
   std::string code, error;
@@ -173,9 +173,9 @@ int main(int argc, char *argv[])
   PilotConfig config;
   FileFactory factory;
   TestApi api;
-  std::string web, host, target, title = "Test", quality, codec;
+  std::string web, host, target, title = "Test", quality, codec, encoder;
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:q:C:")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:q:C:S:")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -191,6 +191,7 @@ int main(int argc, char *argv[])
           case 'T': title = optarg; break;
           case 'q': quality = optarg; break;
           case 'C': codec = optarg; break;
+          case 'S': encoder = optarg; break;
           case 't': TeletextPid = strtol(optarg, NULL, 0); break;
           case 'm': ShowMenu = true; break;
           case 'l': LoseCount = atoi(optarg); break;
@@ -203,7 +204,7 @@ int main(int argc, char *argv[])
   signal(SIGUSR1, [](int) { CurrentChannel = CurrentChannel % NumFiles + 1; });
   signal(SIGTERM, [](int) { Quit = 1; });
   if (!target.empty())
-     return Export(api.files, target, title, quality, codec);
+     return Export(api.files, target, title, quality, codec, encoder);
   SessionManager manager(factory);
   manager.SetConfig(config);
   if (!manager.Codecs()->Usable())

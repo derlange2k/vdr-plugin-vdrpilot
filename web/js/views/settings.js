@@ -76,17 +76,34 @@ function remote() {
 
 function recordings() {
   const format = h('div');
-  const update = () => render(format, group(t('Export als MKV'), [
-    row(t('Videoformat'), select([['h264', 'H.264/MPEG-4-AVC'], ['h265', 'H.265/HEVC']], settings.exportCodec, (value) => { store.set('exportCodec', value); update(); })),
-    row(t('Qualität'), select([['low', t('Niedrig')], ['medium', t('Mittel')], ['high', t('Qualität: Hoch')]], settings.exportQuality, (value) => store.set('exportQuality', value))),
-  ], settings.exportCodec === 'h265'
-    ? t('Der VDR begrenzt die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf etwa 28 %, mittel auf 42 % und hoch auf 60 %. UHD und HDR bleiben erhalten, die Umwandlung dauert dann aber deutlich länger. Das braucht das Plugin vdrpilot ab Version 0.28.')
-    : t('Der VDR begrenzt die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf etwa 40 %, mittel auf 60 % und hoch auf 85 %. UHD wird auf 1080p verkleinert.')));
+  const codecNames = { h264: 'H.264/MPEG-4-AVC', h265: 'H.265/HEVC' };
+  const encoderNames = { software: t('Software'), hardware: t('Hardware') };
+  const choose = (name) => (value) => { store.set(name, value); update(); };
+  let shown;
+  const update = () => {
+    const { encoders, encoder, codecs, codec } = store.exportChoices();
+    const key = JSON.stringify([encoders, encoder, codecs, codec]);
+    if (key === shown) return; // don't close an open menu
+    shown = key;
+    render(format, group(t('Export als MKV'), [
+      row(t('Encoder'), select(encoders.map((name) => [name, encoderNames[name]]), encoder, choose('exportEncoder'))),
+    ], !encoders.length ? t('Auf dem VDR fehlt ein passender Video-Encoder.') : encoders.includes('hardware')
+      ? t('Mit Hardware kodiert die Grafikkarte des VDR das Bild. Das ist meist schneller, bei gleicher Dateigröße ist das Bild aber etwas schlechter. Zur Wahl steht nur, was der VDR kann.')
+      : t('Der VDR kann nur per Software kodieren. Für Hardware braucht er eine passende Grafikkarte und das Plugin vdrpilot ab Version 0.29. Was es erkannt hat, steht im Log des VDR.')),
+    group(undefined, [
+      row(t('Videoformat'), select(codecs.map((name) => [name, codecNames[name]]), codec, choose('exportCodec'))),
+      row(t('Qualität'), select([['low', t('Niedrig')], ['medium', t('Mittel')], ['high', t('Qualität: Hoch')]], settings.exportQuality, (value) => store.set('exportQuality', value))),
+    ], codec === 'h265'
+      ? t('Der VDR begrenzt die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf etwa 28 %, mittel auf 42 % und hoch auf 60 %. UHD und HDR bleiben erhalten, die Umwandlung dauert dann aber deutlich länger. Das braucht das Plugin vdrpilot ab Version 0.28.')
+      : t('Der VDR begrenzt die MKV-Datei auf einen Teil der Bitrate der Aufnahme: niedrig auf etwa 40 %, mittel auf 60 % und hoch auf 85 %. UHD wird auf 1080p verkleinert.')));
+  };
+  store.loadExports();
   update();
   return {
     element: screen(t('Aufnahmen'), format, group(undefined,
       [toggle(t('Werbung entfernen'), settings.removesCommercials, (on) => store.set('removesCommercials', on))],
       t('Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die MKV-Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.'))),
+    update,
   };
 }
 

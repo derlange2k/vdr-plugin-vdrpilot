@@ -224,11 +224,12 @@ the directory where the files shall go:
 
 The user that runs VDR must be allowed to write there. Then the app and the web app
 offer "Export as MKV" for every recording. Nothing but FFmpeg with libx264
-(and libx265 for H.265) is needed, and the recording itself isn't changed.
+(and libx265 for H.265) is needed, or a graphics card that can encode. The recording
+itself isn't changed.
 
 Exporting runs in the background with the lowest priority, one recording at a time. It
-uses the processor and not the graphics card, so depending on the computer it may take
-longer than the recording itself. VDR doesn't shut down in the meantime by itself. If it
+uses the processor unless hardware is chosen in the settings, so depending on the computer
+it may take longer than the recording itself. VDR doesn't shut down in the meantime by itself. If it
 is stopped nevertheless, the export has to be started again.
 
 The syslog shows what has been found, the settings of the filters and the encoder, the audio
@@ -270,6 +271,28 @@ The settings also offer the choice between H.264 and H.265 (HEVC). H.265 creates
 files and keeps the resolution of UHD, but not every device can play it. UHD takes several
 times as long as 1080 lines.
 
+Software or hardware
+
+The settings also offer the choice between encoding in software (default) and in hardware
+with VAAPI, NVENC or Quick Sync. Hardware is usually faster, but the picture is slightly
+worse at the same file size. Decoding, deinterlacing and cropping are done by the processor
+in both cases.
+
+Hardware has no mode with a constant quality that works everywhere. So it gets the highest
+bit rate from the table above as its average, and even simple films reach it.
+
+At startup the plugin tries all four combinations with a few pictures, because FFmpeg may
+list an encoder the graphics card or its driver can't use. The app and the web app only offer
+what works. The syslog shows the result, and the reason if something doesn't work:
+
+  vdrpilot: export: H.264 in software: ok, libx264
+  vdrpilot: export: H.265 in software: ok, libx265, 8 and 10 bits
+  vdrpilot: export: H.264 in hardware: ok, h264_vaapi
+  vdrpilot: export: H.265 in hardware: ok, hevc_vaapi, 8 and 10 bits
+
+This only happens if --export is given. The option --device also applies here, but not the
+video encoder in the plugin's setup, which is for streaming.
+
 The format of the files:
 
   Video     x264, High Profile, preset slow, 25 pictures per second (24 and 30
@@ -283,10 +306,13 @@ The format of the files:
             their colors, with 10 bits and HDR (HLG or PQ) if they have it. This needs a
             libx265 with support for 10 bits, otherwise such recordings are converted to
             normal colors and UHD is reduced
+            Hardware: the same sizes and colors, with a key picture every 4 seconds
   Sound     Dolby Digital is copied. Anything else is converted to Dolby Digital, stereo
             with 192 kbit/s. German first, and one more language if there is one
   Name      Title.Episode.German.720p.HDTV.x264-VDR.mkv, only with letters, digits, dots
-            and the hyphen. With H.265 it ends in .x265-VDR, UHD is .2160p.UHDTV[.HDR]. The date is added if the file already exists
+            and the hyphen. With H.265 it ends in .x265-VDR, with hardware in .H264-VDR
+            or .H265-VDR. UHD is .2160p.UHDTV[.HDR]. The date is added if the file
+            already exists
 
 AirPlay
 -------
@@ -476,6 +502,7 @@ done.
   POST   /api/recordings/<id>/export    Export without commercials as MKV. Optional:
                                         ?cut=0 (keep everything)
                                         &quality=low|medium|high&codec=h264|h265
+                                        &encoder=software|hardware
   GET    /api/exports                   State of the exports
   DELETE /api/exports/<export>          Cancel an export
   POST   /api/key/<key>                 Like SVDRP's HITK, e.g. Up or Volume+
@@ -499,7 +526,7 @@ itself (setup "DVB/Update channels"), it still does so after they have been edit
 VDR assigns new ids when it is restarted. DELETE, play and export therefore
 accept an optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
-More errors: 400 bad_timer, bad_quality, bad_codec, bad_time, bad_text, bad_channel, bad_group, bad_position,
+More errors: 400 bad_timer, bad_quality, bad_codec, bad_encoder, bad_time, bad_text, bad_channel, bad_group, bad_position,
 bad_line, no_channels, 409 duplicate_channel, channel_used, last_channel, 500 no_backup,
 413 bad_body, 404 unknown_key, unknown_timer,
 unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,

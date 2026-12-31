@@ -372,11 +372,11 @@ static bool TryEncoder(const VideoEncoder &Encoder, std::string &Reason)
   return packets[0] > 5 && packets[1] > 2 && key[0] && key[1];
 }
 
-static bool TryVaapi(const PilotConfig &Config, VideoEncoder &Encoder, std::string &Reason)
+std::vector<std::string> RenderNodes(const std::string &Device, std::string &Reason)
 {
-  std::vector<std::string> nodes;
-  if (!Config.device.empty())
-     nodes.push_back(Config.device);
+  std::vector<std::string> nodes, result;
+  if (!Device.empty())
+     nodes.push_back(Device);
   else {
      for (int i = 128; i < 136; i++) {
          std::string node = Format("/dev/dri/renderD%d", i);
@@ -386,18 +386,33 @@ static bool TryVaapi(const PilotConfig &Config, VideoEncoder &Encoder, std::stri
      }
   Reason = "no render node /dev/dri/renderD*";
   for (const std::string &node : nodes) {
-      if (access(node.c_str(), R_OK | W_OK) != 0) {
+      if (access(node.c_str(), R_OK | W_OK) == 0)
+         result.push_back(node);
+      else
          Reason = "no permission for " + node + " (add the vdr user to the group that owns it, usually 'render')";
+      }
+  return result;
+}
+
+std::shared_ptr<AVBufferRef> OpenRenderNode(const std::string &Node, std::string &Reason)
+{
+  AVBufferRef *device = NULL;
+  int r = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, Node.c_str(), NULL, 0);
+  if (r < 0) {
+     Reason = Node + ": " + AvError(r) + " (VAAPI driver installed?)";
+     return nullptr;
+     }
+  return std::shared_ptr<AVBufferRef>(device, [](AVBufferRef *b) { av_buffer_unref(&b); });
+}
+
+static bool TryVaapi(const PilotConfig &Config, VideoEncoder &Encoder, std::string &Reason)
+{
+  for (const std::string &node : RenderNodes(Config.device, Reason)) {
+      std::shared_ptr<AVBufferRef> device = OpenRenderNode(node, Reason);
+      if (!device)
          continue;
-         }
-      AVBufferRef *device = NULL;
-      int r = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, node.c_str(), NULL, 0);
-      if (r < 0) {
-         Reason = node + ": " + AvError(r) + " (VAAPI driver installed?)";
-         continue;
-         }
       Encoder.device = node;
-      Encoder.hwDevice = std::shared_ptr<AVBufferRef>(device, [](AVBufferRef *b) { av_buffer_unref(&b); });
+      Encoder.hwDevice = device;
       std::string detail;
       for (int mode = 0; mode < 4; mode++) {
           Encoder.gpuFilters = mode < 2 && avfilter_get_by_name("deinterlace_vaapi") && avfilter_get_by_name("scale_vaapi");

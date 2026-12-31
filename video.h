@@ -26,6 +26,10 @@ struct VideoEncoder {
   bool IsHardware(void) const { return !name.empty() && name != "libx264" && name != "libopenh264"; }
 };
 
+// The VAAPI devices VDR has access to, or only the given one. Reason tells why there is none.
+std::vector<std::string> RenderNodes(const std::string &Device, std::string &Reason);
+std::shared_ptr<AVBufferRef> OpenRenderNode(const std::string &Node, std::string &Reason);
+
 struct CodecReport {
   VideoEncoder video;
   std::string audioEncoder;                 // empty = none found

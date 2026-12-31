@@ -401,5 +401,10 @@
  "Öffne Aufnahme …": "Ouverture de l’enregistrement…",
  "„%@“ kommt im Programm der nächsten Tage nicht noch einmal vor.": "« %@ » n’est pas rediffusé dans les prochains jours.",
  "„%@“ löschen": "Supprimer « %@ »",
- "„Ersetzen“ übernimmt die Datei mit ihrer Reihenfolge und ihren Trennern. „Nur neue“ hängt fehlende Kanäle an.": "« Remplacer » reprend le fichier avec son ordre et ses séparateurs. « Nouvelles » ajoute les chaînes manquantes."
+ "„Ersetzen“ übernimmt die Datei mit ihrer Reihenfolge und ihren Trennern. „Nur neue“ hängt fehlende Kanäle an.": "« Remplacer » reprend le fichier avec son ordre et ses séparateurs. « Nouvelles » ajoute les chaînes manquantes.",
+ "Encoder": "Encodeur",
+ "Software": "Logiciel",
+ "Hardware": "Matériel",
+ "Mit Hardware kodiert die Grafikkarte des VDR das Bild. Das ist meist schneller, bei gleicher Dateigröße ist das Bild aber etwas schlechter. Zur Wahl steht nur, was der VDR kann.": "En mode matériel, la carte graphique du VDR encode l’image. C’est généralement plus rapide, mais l’image est un peu moins bonne à taille de fichier égale. Seul ce que le VDR prend en charge est proposé.",
+ "Der VDR kann nur per Software kodieren. Für Hardware braucht er eine passende Grafikkarte und das Plugin vdrpilot ab Version 0.29. Was es erkannt hat, steht im Log des VDR.": "Le VDR ne peut encoder que de façon logicielle. L’encodage matériel nécessite une carte graphique adaptée et le plugin vdrpilot à partir de la version 0.29. Le journal du VDR indique ce qui a été détecté."
 }

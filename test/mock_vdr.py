@@ -65,7 +65,7 @@ def line(item):
 class Vdr:
     """The state of the pretended VDR."""
 
-    def __init__(self, media=None, picture=None, login=None, clip=None, old=False):
+    def __init__(self, media=None, picture=None, login=None, clip=None, old=False, hardware=("h264", "h265")):
         now = int(time.time())
         self.media, self.login, self.old = media, login, old
         self.clip = clip.read_bytes() if clip else None
@@ -100,6 +100,7 @@ class Vdr:
         ]}
         self.scans = 1
         self.exports, self.next_export = [], 1
+        self.encoders = {"software": ["h264", "h265"], "hardware": list(hardware)}
         self.sessions = {}
         self.log = []
 
@@ -344,6 +345,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.error(400, "bad_quality")
                 if args.get("codec", "h264") not in ("h264", "h265"):
                     return self.error(400, "bad_codec")
+                if args.get("encoder", "software") not in ("software", "hardware"):
+                    return self.error(400, "bad_encoder")
+                if args.get("codec", "h264") not in vdr.encoders[args.get("encoder", "software")]:
+                    return self.error(501, "no_encoder")
                 if number == 5:
                     return self.error(409, "in_use_timer")
                 for export in vdr.exports:
@@ -360,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
                 del vdr.recordings[number]
                 return self.send({})
         if path == ["exports"] and get and not vdr.old:
-            return self.send({"available": True, "exports": [self.export(e) for e in vdr.exports]})
+            return self.send({"available": True, "encoders": vdr.encoders, "exports": [self.export(e) for e in vdr.exports]})
         if path[:1] == ["exports"] and delete and not vdr.old:
             count = len(vdr.exports)
             vdr.exports = [e for e in vdr.exports if e["id"] != number]
@@ -542,8 +547,10 @@ if __name__ == "__main__":
     parser.add_argument("--picture", type=Path)
     parser.add_argument("--clip", type=Path, help="MP4 file for the previews of recordings")
     parser.add_argument("--old", action="store_true", help="behave like version 0.8 of the plugin")
+    parser.add_argument("--hardware", default="h264,h265", help="codecs the graphics card can encode, may be empty")
     parser.add_argument("--login", help="require user:password, like a reverse proxy")
     options = parser.parse_args()
-    serve(options.port, media=options.media, picture=options.picture, login=options.login, clip=options.clip, old=options.old)
+    serve(options.port, media=options.media, picture=options.picture, login=options.login, clip=options.clip, old=options.old,
+          hardware=[c for c in options.hardware.split(",") if c])
     print(f"http://127.0.0.1:{options.port}/", flush=True)
     threading.Event().wait()

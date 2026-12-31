@@ -3,8 +3,9 @@
  *
  * See the README file for copyright information and how to reach the author.
  *
- * The format: x264 or x265 at 25 pictures per second, square pixels, Dolby Digital sound. The quality
- * is constant, but the bit rate is limited to a part of what the broadcast has.
+ * The format: H.264 or H.265 at 25 pictures per second, square pixels, Dolby Digital sound.
+ * x264 and x265 keep the quality constant, but the bit rate is limited to a part of what the
+ * broadcast has. Encoders in hardware have no comparable mode, so they get this bit rate.
  */
 
 #include "export.h"
@@ -30,6 +31,7 @@
 #include "hls.h"
 #include "pilotconfig.h"
 #include "session.h"
+#include "video.h"
 
 #define SECOND 90000LL
 #define MAX_JOBS 50
@@ -76,6 +78,17 @@ bool ParseExportCodec(const std::string &Name, ExportCodec &Codec)
      Codec = ExportCodec::h264;
   else if (Name == "h265")
      Codec = ExportCodec::h265;
+  else
+     return Name.empty();
+  return true;
+}
+
+bool ParseExportEncoder(const std::string &Name, bool &Hardware)
+{
+  if (Name == "hardware")
+     Hardware = true;
+  else if (Name == "software")
+     Hardware = false;
   else
      return Name.empty();
   return true;
@@ -194,7 +207,7 @@ std::string ExportName::Get(void) const
      name += ".dTV";
   if (hdr)
      name += ".HDR";
-  return name + (codec == ExportCodec::h265 ? ".x265-VDR" : ".x264-VDR");
+  return name + (hardware ? ".H" : ".x") + (codec == ExportCodec::h265 ? "265-VDR" : "264-VDR");
 }
 
 // --- Sound -----------------------------------------------------------------
@@ -374,7 +387,16 @@ constexpr AVRational MkvWriter::TIMEBASE;
 
 // --- Picture ---------------------------------------------------------------
 
+struct ExportEncoder {
+  std::string name;        // of FFmpeg
+  bool hardware = false;
+  bool lowPower = false;   // VAAPI low power entry point (newer Intel GPUs)
+  std::shared_ptr<AVBufferRef> device; // VAAPI only
+  std::string header;      // the parameter sets, if the encoder only has them in its pictures
+};
+
 struct OutputFormat {
+  ExportEncoder encoder;
   int width, height;
   int release;        // 576, 720, 1080 or 2160
   bool fullScreen;
@@ -391,11 +413,11 @@ struct OutputFormat {
   bool Hdr(void) const { return transfer == AVCOL_TRC_ARIB_STD_B67 || transfer == AVCOL_TRC_SMPTE2084; }
 };
 
-static const char *EncoderName(ExportCodec Codec) { return Codec == ExportCodec::h265 ? "libx265" : "libx264"; }
+static const char *SoftwareEncoder(ExportCodec Codec) { return Codec == ExportCodec::h265 ? "libx265" : "libx264"; }
 
-static bool EncoderSupports(ExportCodec Codec, AVPixelFormat Pixels)
+static bool SoftwareSupports(ExportCodec Codec, AVPixelFormat Pixels)
 {
-  const AVCodec *codec = avcodec_find_encoder_by_name(EncoderName(Codec));
+  const AVCodec *codec = avcodec_find_encoder_by_name(SoftwareEncoder(Codec));
   std::unique_ptr<AVCodecContext, void (*)(AVCodecContext *)> c(codec ? avcodec_alloc_context3(codec) : NULL, [](AVCodecContext *c) { avcodec_free_context(&c); });
   if (!c)
      return false;
@@ -430,7 +452,8 @@ static double PixelAspect(int Width, int Height, AVRational Sar)
   return sar;
 }
 
-static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond, const AVCodecParameters *Video, ExportCodec Codec)
+// Supports tells whether the encoder accepts such pictures.
+static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond, const AVCodecParameters *Video, ExportCodec Codec, const std::function<bool(AVPixelFormat Pixels)> &Supports)
 {
   OutputFormat f;
   f.codec = Codec;
@@ -440,7 +463,7 @@ static OutputFormat SelectFormat(PictureShape &Shape, double FramesPerSecond, co
   f.sourceColors = false;
   if (Codec == ExportCodec::h265 && Video) {
      const AVPixelFormat pixels = Video->format == AV_PIX_FMT_YUV420P10 || Video->format == AV_PIX_FMT_YUV420P12 ? AV_PIX_FMT_YUV420P10 : AV_PIX_FMT_YUV420P;
-     if (EncoderSupports(Codec, pixels)) {
+     if (Supports(pixels)) {
         f.sourceColors = true;
         f.pixels = pixels;
         f.primaries = Video->color_primaries;
@@ -484,8 +507,10 @@ public:
 private:
   const PictureShape shape;
   const OutputFormat format;
+  const bool test;           // no messages
   Output output;
   CodecPtr encoder;
+  BufferPtr surfaces;        // on the graphics card
   GraphPtr graph;
   AVFilterContext *source = NULL, *sink = NULL;
   int width = 0, height = 0, pixels = -1;
@@ -500,12 +525,15 @@ private:
   int Start(void);
   void SetX264(AVCodecContext *Context) const;
   void SetX265(AVCodecContext *Context) const;
+  int SetHardware(AVCodecContext *Context);
+  AVPixelFormat Pixels(void) const;
+  bool EncodeUploaded(AVFrame *Frame);
   int StartGraph(void);
   bool BuildGraph(const AVFrame *Frame);
   bool Drain(void);
   bool Encode(const AVFrame *Frame);
 public:
-  PictureEncoder(const PictureShape &Shape, const OutputFormat &Format, Output Output) :shape(Shape), format(Format), output(Output) {}
+  PictureEncoder(const PictureShape &Shape, const OutputFormat &Format, Output Output, bool Test = false) :shape(Shape), format(Format), test(Test), output(Output) {}
   bool Open(void);
   const AVCodecContext *Encoder(void) const { return encoder.get(); }
   // The pictures' time stamps have to begin with 0 in each part.
@@ -530,7 +558,7 @@ bool PictureEncoder::Open(void)
 
 int PictureEncoder::Start(void)
 {
-  const AVCodec *codec = avcodec_find_encoder_by_name(EncoderName(format.codec));
+  const AVCodec *codec = avcodec_find_encoder_by_name(format.encoder.name.c_str());
   encoder.reset(codec ? avcodec_alloc_context3(codec) : NULL);
   if (!encoder)
      return AVERROR_ENCODER_NOT_FOUND;
@@ -539,7 +567,7 @@ int PictureEncoder::Start(void)
   c->width = format.width;
   c->height = format.height;
   c->sample_aspect_ratio = AVRational{ 1, 1 };
-  c->pix_fmt = format.pixels;
+  c->pix_fmt = Pixels();
   c->framerate = format.fps;
   c->time_base = av_inv_q(format.fps);
   c->gop_size = int(lrint(10 * av_q2d(format.fps)));
@@ -548,6 +576,20 @@ int PictureEncoder::Start(void)
   c->color_primaries = format.primaries;
   c->color_trc = format.transfer;
   c->color_range = AVCOL_RANGE_MPEG;
+  if (format.encoder.hardware) {
+     int r = SetHardware(c);
+     if (r >= 0)
+        r = avcodec_open2(c, codec, NULL);
+     if (r >= 0 && !c->extradata && !format.encoder.header.empty()) {
+        const std::string &h = format.encoder.header;
+        c->extradata = static_cast<uint8_t *>(av_mallocz(h.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+        if (!c->extradata)
+           return AVERROR(ENOMEM);
+        memcpy(c->extradata, h.data(), h.size());
+        c->extradata_size = int(h.size());
+        }
+     return r;
+     }
   c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
   if (format.codec == ExportCodec::h265)
      SetX265(c);
@@ -585,6 +627,74 @@ void PictureEncoder::SetX265(AVCodecContext *c) const
   av_opt_set(c->priv_data, "preset", "medium", 0);
   av_opt_set(c->priv_data, "crf", Settings(format.quality).crf265, 0);
   av_opt_set(c->priv_data, "x265-params", "open-gop=0:log-level=error", 0);
+}
+
+// The format of the filtered pictures. Hardware mostly wants the colors interleaved.
+AVPixelFormat PictureEncoder::Pixels(void) const
+{
+  if (!format.encoder.hardware)
+     return format.pixels;
+  if (format.pixels == AV_PIX_FMT_YUV420P10)
+     return AV_PIX_FMT_P010;
+  return AV_PIX_FMT_NV12;
+}
+
+int PictureEncoder::SetHardware(AVCodecContext *c)
+{
+  // No global header is requested, because some drivers write other parameter sets into the
+  // pictures than FFmpeg does into the header. See ExportEncoder::header.
+  const bool hd = format.release >= 720;
+  const int64_t most = format.codec == ExportCodec::h265 ? (format.release > 1080 ? 25000000 : hd ? 12000000 : 6000000) : hd ? 62500000 : 17500000;
+  c->bit_rate = std::min<int64_t>(format.maxBitRate, most * 2 / 3);
+  c->rc_max_rate = c->bit_rate * 3 / 2;
+  c->rc_buffer_size = int(2 * c->rc_max_rate);
+  c->gop_size = int(lrint(4 * av_q2d(format.fps))); // there are none at the cuts
+  const std::string &name = format.encoder.name;
+  if (format.encoder.device) {
+     surfaces.reset(av_hwframe_ctx_alloc(format.encoder.device.get()));
+     if (!surfaces)
+        return AVERROR(ENOMEM);
+     AVHWFramesContext *f = reinterpret_cast<AVHWFramesContext *>(surfaces->data);
+     f->format = AV_PIX_FMT_VAAPI;
+     f->sw_format = Pixels();
+     f->width = format.width;
+     f->height = format.height;
+     int r = av_hwframe_ctx_init(surfaces.get());
+     if (r < 0)
+        return r;
+     c->pix_fmt = AV_PIX_FMT_VAAPI;
+     c->hw_frames_ctx = av_buffer_ref(surfaces.get());
+     c->max_b_frames = 0; // not all drivers can do these
+     if (format.encoder.lowPower)
+        av_opt_set(c->priv_data, "low_power", "1", 0);
+     }
+  else if (name.find("_nvenc") != std::string::npos) {
+     av_opt_set(c->priv_data, "preset", "p6", 0);
+     av_opt_set(c->priv_data, "rc", "vbr", 0);
+     if (format.codec == ExportCodec::h264)
+        av_opt_set(c->priv_data, "profile", "high", 0);
+     }
+  else if (name.find("_qsv") != std::string::npos)
+     av_opt_set(c->priv_data, "preset", "slower", 0);
+  return 0;
+}
+
+// Moves the picture to the graphics card first, if necessary.
+bool PictureEncoder::EncodeUploaded(AVFrame *Frame)
+{
+  if (!surfaces)
+     return Encode(Frame);
+  FramePtr f(av_frame_alloc());
+  int r = av_hwframe_get_buffer(surfaces.get(), f.get(), 0);
+  if (r >= 0)
+     r = av_hwframe_transfer_data(f.get(), Frame, 0);
+  if (r >= 0)
+     r = av_frame_copy_props(f.get(), Frame);
+  if (r < 0) {
+     error = "can't copy a picture to the graphics card: " + AvError(r);
+     return false;
+     }
+  return Encode(f.get());
 }
 
 void PictureEncoder::BeginPart(int64_t Length)
@@ -648,9 +758,10 @@ bool PictureEncoder::BuildGraph(const AVFrame *Frame)
      d += ",scale=" + std::to_string(sw) + ":" + std::to_string(sh) + ":flags=spline+accurate_rnd+full_chroma_int";
   if (sw != format.width || sh != format.height)
      d += ",pad=" + std::to_string(format.width) + ":" + std::to_string(format.height) + ":" + std::to_string(((format.width - sw) / 2) & ~1) + ":" + std::to_string(((format.height - sh) / 2) & ~1);
-  d += std::string(",setsar=1,format=") + av_get_pix_fmt_name(format.pixels) + ",buffersink";
+  d += std::string(",setsar=1,format=") + av_get_pix_fmt_name(Pixels()) + ",buffersink";
 
-  PilotLog(PLOG_INFO, "export: filters %s", d.c_str());
+  if (!test)
+     PilotLog(PLOG_INFO, "export: filters %s", d.c_str());
   description = d;
   if (StartGraph() < 0) {
      LogCapture capture;
@@ -678,7 +789,7 @@ bool PictureEncoder::Encode(const AVFrame *Frame)
         r = avcodec_receive_packet(encoder.get(), packet.get());
         if (r >= 0) {
            packet->duration = 1;
-           if (!described) {
+           if (!described && !test && !format.encoder.hardware) {
               described = true;
               // The encoders write their version and all of their settings into the first picture
               // or the header.
@@ -710,7 +821,7 @@ bool PictureEncoder::Drain(void)
         if (next < partStart + partPictures) {
            f->pts = next++;
            f->pict_type = AV_PICTURE_TYPE_NONE;
-           if (!Encode(f.get()))
+           if (!EncodeUploaded(f.get()))
               return false;
            }
         av_frame_unref(f.get());
@@ -756,7 +867,206 @@ bool PictureEncoder::EndPart(void)
   return ok;
 }
 
+// --- Finding an encoder ----------------------------------------------------
+
+// The parameter sets from the first picture.
+static std::string ParameterSets(const AVPacket *Packet, AVCodecID Codec)
+{
+  std::string result;
+  const AVBitStreamFilter *filter = av_bsf_get_by_name("extract_extradata");
+  AVBSFContext *bsf = NULL;
+  if (!filter || av_bsf_alloc(filter, &bsf) < 0)
+     return result;
+  bsf->par_in->codec_type = AVMEDIA_TYPE_VIDEO;
+  bsf->par_in->codec_id = Codec;
+  PacketPtr p(av_packet_clone(Packet));
+  if (p && av_bsf_init(bsf) >= 0 && av_bsf_send_packet(bsf, p.get()) >= 0 && av_bsf_receive_packet(bsf, p.get()) >= 0) {
+#if LIBAVCODEC_VERSION_MAJOR >= 59
+     size_t size = 0;
+#else
+     int size = 0;
+#endif
+     if (const uint8_t *data = av_packet_get_side_data(p.get(), AV_PKT_DATA_NEW_EXTRADATA, &size))
+        result.assign(reinterpret_cast<const char *>(data), size);
+     }
+  av_bsf_free(&bsf);
+  return result;
+}
+
+// Encodes some pictures of the given format, and checks the result. An encoder may be part
+// of FFmpeg without the matching hardware, driver or permissions being present.
+static bool TestEncoder(OutputFormat &Format, std::string &Reason)
+{
+  const int count = 12;
+  PictureShape shape;
+  shape.width = Format.width;
+  shape.height = Format.height;
+  std::vector<PacketPtr> packets;
+  PictureEncoder encoder(shape, Format, [&](AVPacket *Packet, AVRational) { packets.emplace_back(av_packet_clone(Packet)); return packets.back() != nullptr; }, true);
+  bool ok = encoder.Open();
+  const int64_t duration = av_rescale(SECOND, Format.fps.den, Format.fps.num);
+  if (ok)
+     encoder.BeginPart(count * duration);
+  for (int i = 0; ok && i < count; i++) {
+      FramePtr f(av_frame_alloc());
+      f->width = Format.width;
+      f->height = Format.height;
+      f->format = Format.pixels;
+      f->sample_aspect_ratio = AVRational{ 1, 1 };
+      f->colorspace = Format.colorspace;
+      f->color_range = AVCOL_RANGE_MPEG;
+      if (av_frame_get_buffer(f.get(), 0) < 0)
+         return false;
+      const bool wide = Format.pixels == AV_PIX_FMT_YUV420P10;
+      for (int p = 0; p < 3; p++) {
+          for (int y = 0; y < (p ? (Format.height + 1) / 2 : Format.height); y++) {
+              uint8_t *line = f->data[p] + y * f->linesize[p];
+              for (int x = 0; x < (p ? (Format.width + 1) / 2 : Format.width); x++) {
+                  const int v = p ? 128 : 40 + (((x + 4 * i) ^ y) & 127);
+                  if (wide)
+                     reinterpret_cast<uint16_t *>(line)[x] = uint16_t(v << 2);
+                  else
+                     line[x] = uint8_t(v);
+                  }
+              }
+          }
+      f->pts = i * duration;
+      ok = encoder.Push(std::move(f));
+      }
+  if (!ok || !encoder.EndPart() || !encoder.Finish()) {
+     Reason = encoder.Error();
+     return false;
+     }
+  Reason = "test encoding delivered no usable pictures";
+  if (int(packets.size()) < count - 1 || !(packets[0]->flags & AV_PKT_FLAG_KEY))
+     return false;
+  const AVCodecID id = Format.codec == ExportCodec::h265 ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264;
+  if (Format.encoder.hardware) {
+     Format.encoder.header = ParameterSets(packets[0].get(), id);
+     if (Format.encoder.header.empty()) {
+        Reason = "test encoding delivered no parameter sets";
+        return false;
+        }
+     }
+  // Some drivers forget to tell that the size isn't a multiple of 16:
+  const AVCodec *codec = avcodec_find_decoder(id);
+  CodecPtr decoder(codec ? avcodec_alloc_context3(codec) : NULL);
+  AVCodecParameters *par = avcodec_parameters_alloc();
+  if (decoder && par && avcodec_parameters_from_context(par, encoder.Encoder()) >= 0) {
+     if (Format.encoder.hardware)
+        av_freep(&par->extradata), par->extradata_size = 0;
+     avcodec_parameters_to_context(decoder.get(), par);
+     decoder->thread_count = 1;
+     }
+  avcodec_parameters_free(&par);
+  if (!decoder || avcodec_open2(decoder.get(), codec, NULL) < 0)
+     return true; // can't be checked
+  int pictures = 0;
+  FramePtr f(av_frame_alloc());
+  for (size_t i = 0; i <= packets.size(); i++) {
+      avcodec_send_packet(decoder.get(), i < packets.size() ? packets[i].get() : NULL);
+      while (avcodec_receive_frame(decoder.get(), f.get()) >= 0) {
+            pictures++;
+            if (f->width != Format.width || f->height != Format.height) {
+               Reason = "the driver encodes " + std::to_string(f->width) + "x" + std::to_string(f->height) + " instead of " + std::to_string(Format.width) + "x" + std::to_string(Format.height);
+               return false;
+               }
+            }
+      }
+  return pictures >= count - 1;
+}
+
+// Completes the format with an encoder that works with it.
+static bool FindEncoder(OutputFormat &Format, bool Hardware, const std::string &Device, std::string &Reason)
+{
+  Format.encoder = ExportEncoder();
+  Format.encoder.hardware = Hardware;
+  if (!Hardware) {
+     Format.encoder.name = SoftwareEncoder(Format.codec);
+     if (avcodec_find_encoder_by_name(Format.encoder.name.c_str()))
+        return TestEncoder(Format, Reason);
+     Reason = "this FFmpeg has no " + Format.encoder.name;
+     return false;
+     }
+  std::string reasons;
+  for (const char *type : { "vaapi", "nvenc", "qsv",
+#if defined(__APPLE__)
+                            "videotoolbox",
+#endif
+                          }) {
+      ExportEncoder &e = Format.encoder;
+      e = ExportEncoder();
+      e.hardware = true;
+      e.name = std::string(Format.codec == ExportCodec::h265 ? "hevc_" : "h264_") + type;
+      std::string reason;
+      if (!avcodec_find_encoder_by_name(e.name.c_str()))
+         reason = "not included in this FFmpeg";
+      else if (!strcmp(type, "vaapi")) {
+         for (const std::string &node : RenderNodes(Device, reason)) {
+             if (!(e.device = OpenRenderNode(node, reason)))
+                continue;
+             for (bool low : { false, true }) {
+                 e.lowPower = low;
+                 if (TestEncoder(Format, reason))
+                    return true;
+                 }
+             reason = node + ": " + reason;
+             }
+         }
+      else if (TestEncoder(Format, reason))
+         return true;
+      reasons += (reasons.empty() ? "" : "; ") + e.name + ": " + reason;
+      }
+  Reason = reasons;
+  return false;
+}
+
+static OutputFormat TestFormat(ExportCodec Codec, AVPixelFormat Pixels)
+{
+  OutputFormat f;
+  f.width = 1280;
+  f.height = f.release = 720;
+  f.fullScreen = false;
+  f.fps = AVRational{ 25, 1 };
+  f.colorspace = AVCOL_SPC_BT709;
+  f.quality = ExportQuality::medium;
+  f.maxBitRate = 3000000;
+  f.codec = Codec;
+  f.sourceColors = true;
+  f.pixels = Pixels;
+  f.primaries = AVCOL_PRI_BT709;
+  f.transfer = AVCOL_TRC_BT709;
+  return f;
+}
+
 // --- Exporter --------------------------------------------------------------
+
+std::vector<Exporter::Ability> Exporter::Abilities(void)
+{
+  std::lock_guard<std::mutex> lock(probeMutex);
+  if (abilities.empty()) {
+     for (bool hardware : { false, true }) {
+         for (ExportCodec codec : { ExportCodec::h264, ExportCodec::h265 }) {
+             OutputFormat format = TestFormat(codec, AV_PIX_FMT_YUV420P);
+             Ability a = { hardware, codec, "" };
+             if (FindEncoder(format, hardware, device, a.problem))
+                a.problem = "";
+             else if (a.problem.empty())
+                a.problem = "test encoding failed";
+             std::string result = a.problem.empty() ? "ok, " + format.encoder.name : a.problem;
+             if (a.problem.empty() && codec == ExportCodec::h265) {
+                OutputFormat deep = TestFormat(codec, AV_PIX_FMT_YUV420P10);
+                std::string reason;
+                bool ok = (hardware || SoftwareSupports(codec, deep.pixels)) && FindEncoder(deep, hardware, device, reason);
+                result += ok ? ", 8 and 10 bits" : ", only 8 bits, so recordings with 10 bits lose HDR and UHD";
+                }
+             PilotLog(PLOG_INFO, "export: %s in %s: %s", codec == ExportCodec::h265 ? "H.265" : "H.264", hardware ? "hardware" : "software", result.c_str());
+             abilities.push_back(a);
+             }
+         }
+     }
+  return abilities;
+}
 
 // Live TV and recordings come first.
 static void LowerPriority(void)
@@ -804,11 +1114,13 @@ std::string Exporter::Add(const ExportRequest &Request, std::string &Code, std::
      Error = "VDR can't write to the directory " + directory;
      return "";
      }
-  if (!avcodec_find_encoder_by_name(EncoderName(Request.codec))) {
-     Code = "no_encoder";
-     Error = std::string("this FFmpeg has no ") + EncoderName(Request.codec);
-     return "";
-     }
+  for (const Ability &a : Abilities()) {
+      if (a.hardware == Request.hardware && a.codec == Request.codec && !a.problem.empty()) {
+         Code = "no_encoder";
+         Error = a.problem;
+         return "";
+         }
+      }
   std::lock_guard<std::mutex> lock(mutex);
   if (stopping) {
      Code = "shutdown";
@@ -890,13 +1202,21 @@ std::string Exporter::Json(const Job &Job) const
   return s + "}";
 }
 
-std::string Exporter::ListJson(void) const
+std::string Exporter::ListJson(void)
 {
-  std::string list;
+  std::string list, encoders, names[2];
+  if (!directory.empty()) {
+     for (const Ability &a : Abilities()) {
+         std::string &e = names[a.hardware];
+         if (a.problem.empty())
+            e += std::string(e.empty() ? "" : ",") + (a.codec == ExportCodec::h265 ? "\"h265\"" : "\"h264\"");
+         }
+     encoders = "\"encoders\":{\"software\":[" + names[0] + "],\"hardware\":[" + names[1] + "]},";
+     }
   std::lock_guard<std::mutex> lock(mutex);
   for (auto &j : jobs)
       list += (list.empty() ? "" : ",\n") + Json(*j);
-  return std::string("{\"available\":") + (directory.empty() ? "false" : "true") + ",\"exports\":[" + list + "]}\n";
+  return std::string("{\"available\":") + (directory.empty() ? "false" : "true") + "," + encoders + "\"exports\":[" + list + "]}\n";
 }
 
 void Exporter::Work(void)
@@ -1044,9 +1364,27 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
       if (demuxer.Input()->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
          video = demuxer.Input()->streams[i]->codecpar;
       }
-  OutputFormat format = SelectFormat(shape, Job.request.framesPerSecond, video, Job.request.codec);
+  const bool hardware = Job.request.hardware;
+  OutputFormat format = SelectFormat(shape, Job.request.framesPerSecond, video, Job.request.codec, [&](AVPixelFormat Pixels) {
+    if (!hardware)
+       return SoftwareSupports(Job.request.codec, Pixels);
+    OutputFormat f = TestFormat(Job.request.codec, Pixels);
+    std::string reason;
+    if (FindEncoder(f, true, device, reason))
+       return true;
+    PilotLog(PLOG_INFO, "export: no encoder for %s: %s", av_get_pix_fmt_name(Pixels), reason.c_str());
+    return false;
+    });
   format.quality = Job.request.quality;
-  format.maxBitRate = MaxBitRate(format.quality, sourceBitRate, video ? video->codec_id : AV_CODEC_ID_NONE, shape.height > 1440 && format.release <= 1080, format.codec);
+  // Hardware always needs a bit rate, so assume a usual one if it is unknown:
+  const int64_t usual = !hardware ? 0 : shape.height > 1440 ? 20000000 : shape.height >= 720 ? 9000000 : 4000000;
+  format.maxBitRate = MaxBitRate(format.quality, sourceBitRate > 0 ? sourceBitRate : usual, video ? video->codec_id : AV_CODEC_ID_NONE, shape.height > 1440 && format.release <= 1080, format.codec);
+  if (hardware) {
+     if (!FindEncoder(format, true, device, Error))
+        return false;
+     }
+  else
+     format.encoder.name = SoftwareEncoder(format.codec);
   ExportName name;
   name.title = Job.request.title;
   name.shortText = Job.request.shortText;
@@ -1057,6 +1395,7 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   name.height = format.release;
   name.hdr = format.Hdr();
   name.codec = format.codec;
+  name.hardware = hardware;
   auto exists = [](const std::string &File) { return access(File.c_str(), F_OK) == 0; };
   std::string file = directory + "/" + name.Get() + ".mkv";
   if (exists(file)) {
@@ -1107,9 +1446,13 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
                   Decimal(100 * List.shape.left, 1).c_str(), Decimal(100 * List.shape.top, 1).c_str(), Decimal(100 * List.shape.right, 1).c_str(), Decimal(100 * List.shape.bottom, 1).c_str());
       }
   const bool h265 = format.codec == ExportCodec::h265;
-  PilotLog(PLOG_INFO, "export: -> %s %dx%d %s%s, %d/%d pictures per second, preset %s, quality %s: CRF %s, at most %lld kbit/s", EncoderName(format.codec), format.width, format.height,
-           av_get_pix_fmt_name(format.pixels), format.Hdr() ? " HDR" : "", format.fps.num, format.fps.den, h265 ? "medium" : "slow",
-           Settings(format.quality).name, h265 ? Settings(format.quality).crf265 : Settings(format.quality).crf, (long long)(pictures.Encoder()->rc_max_rate / 1000));
+  std::string settings;
+  if (hardware)
+     settings = std::to_string(pictures.Encoder()->bit_rate / 1000) + " kbit/s";
+  else
+     settings = std::string("preset ") + (h265 ? "medium" : "slow") + ", CRF " + (h265 ? Settings(format.quality).crf265 : Settings(format.quality).crf);
+  PilotLog(PLOG_INFO, "export: -> %s %dx%d %s%s, %d/%d pictures per second, quality %s: %s, at most %lld kbit/s", format.encoder.name.c_str(), format.width, format.height,
+           av_get_pix_fmt_name(format.pixels), format.Hdr() ? " HDR" : "", format.fps.num, format.fps.den, Settings(format.quality).name, settings.c_str(), (long long)(pictures.Encoder()->rc_max_rate / 1000));
   for (auto &t : tracks)
       PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
                t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");

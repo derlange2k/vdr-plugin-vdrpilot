@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.28.1";
+static const char *VERSION        = "0.29.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -267,7 +267,8 @@ bool cPluginVdrpilot::Start(void)
   ApplySetup();
   manager.Start();
   // Testing the encoders may take a few seconds, so don't delay VDR's start:
-  probe = std::thread([this] { manager.Codecs(); });
+  api.SetDevice(device ? *device : "");
+  probe = std::thread([this] { manager.Codecs(); api.ProbeExport(); });
   server.Start(PilotSetup.Port); // errors are logged, but are no reason to stop VDR
   return true;
 }

@@ -16,6 +16,7 @@
 #include <string>
 #include <thread>
 #include <time.h>
+#include <vector>
 #include "cutlist.h"
 
 enum class ExportQuality { low, medium, high };
@@ -24,6 +25,7 @@ enum class ExportCodec { h264, h265 };
 // These return false if there is no such value. An empty name leaves it as it is.
 bool ParseExportQuality(const std::string &Name, ExportQuality &Quality);
 bool ParseExportCodec(const std::string &Name, ExportCodec &Codec);
+bool ParseExportEncoder(const std::string &Name, bool &Hardware); // "software" or "hardware"
 
 struct ExportRequest {
   int id = 0;                   // of the recording, only passed on to the clients
@@ -36,6 +38,7 @@ struct ExportRequest {
   CutRequest cut;
   ExportQuality quality = ExportQuality::medium;
   ExportCodec codec = ExportCodec::h264;
+  bool hardware = false;        // encode on the graphics card
 };
 
 // The name of the file without its extension, for instance
@@ -49,6 +52,7 @@ struct ExportName {
   int height = 0;               // 576, 720, 1080 or 2160
   bool hdr = false;
   ExportCodec codec = ExportCodec::h264;
+  bool hardware = false;        // not made with x264 or x265
   std::string Get(void) const;
 };
 
@@ -71,7 +75,15 @@ private:
     std::atomic<bool> stop{ false };
   };
   typedef std::shared_ptr<Job> JobPtr;
-  std::string directory;
+  struct Ability {
+    bool hardware;
+    ExportCodec codec;
+    std::string problem;        // empty if it works
+  };
+  std::string directory, device;
+  std::mutex probeMutex;        // protects the following member
+  std::vector<Ability> abilities;
+  std::vector<Ability> Abilities(void); // tests the encoders on first use
   mutable std::mutex mutex;     // protects the following members
   std::condition_variable changed;
   std::list<JobPtr> jobs;
@@ -89,12 +101,16 @@ public:
   // Has to be called before anything else. Without a directory, exporting isn't possible.
   void SetDirectory(const std::string &Directory) { directory = Directory; }
   const std::string &Directory(void) const { return directory; }
+  // The VAAPI render node, empty = automatic.
+  void SetDevice(const std::string &Device) { device = Device; }
+  // Finds out which encoders work. This may take some seconds, so better do it in advance.
+  void Probe(void) { if (!directory.empty()) Abilities(); }
   // Returns the JSON object of the new export, or of the one that is already running for
   // this recording. Code and Error tell why it's not possible.
   std::string Add(const ExportRequest &Request, std::string &Code, std::string &Error);
   // Cancels an export or removes a finished one from the list. The file is kept.
   bool Remove(int Id);
-  std::string ListJson(void) const;
+  std::string ListJson(void);
   bool Busy(void) const;
   bool Uses(const std::string &Recording) const;
 };

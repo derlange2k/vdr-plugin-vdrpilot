@@ -1622,6 +1622,8 @@ ApiReply cVdrApi::Export(int Id, const ApiRequest &Request)
      return ApiReply::Error(400, "bad_quality", "the quality must be low, medium or high");
   if (!ParseExportCodec(Request.Arg("codec"), r.codec))
      return ApiReply::Error(400, "bad_codec", "the codec must be h264 or h265");
+  if (!ParseExportEncoder(Request.Arg("encoder"), r.hardware))
+     return ApiReply::Error(400, "bad_encoder", "the encoder must be software or hardware");
   {
     LOCK_RECORDINGS_READ;
     const cRecording *Recording = Recordings->GetById(Id);

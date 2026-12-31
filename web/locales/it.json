@@ -401,5 +401,10 @@
  "Öffne Aufnahme …": "Apertura registrazione…",
  "„%@“ kommt im Programm der nächsten Tage nicht noch einmal vor.": "«%@» non va più in onda nei prossimi giorni.",
  "„%@“ löschen": "Elimina “%@”",
- "„Ersetzen“ übernimmt die Datei mit ihrer Reihenfolge und ihren Trennern. „Nur neue“ hängt fehlende Kanäle an.": "“Sostituisci” usa il file con il suo ordine e i suoi separatori. “Solo nuovi” aggiunge i canali mancanti."
+ "„Ersetzen“ übernimmt die Datei mit ihrer Reihenfolge und ihren Trennern. „Nur neue“ hängt fehlende Kanäle an.": "“Sostituisci” usa il file con il suo ordine e i suoi separatori. “Solo nuovi” aggiunge i canali mancanti.",
+ "Encoder": "Encoder",
+ "Software": "Software",
+ "Hardware": "Hardware",
+ "Mit Hardware kodiert die Grafikkarte des VDR das Bild. Das ist meist schneller, bei gleicher Dateigröße ist das Bild aber etwas schlechter. Zur Wahl steht nur, was der VDR kann.": "Con l’hardware, la scheda grafica del VDR codifica l’immagine. Di solito è più veloce, ma a parità di dimensione del file l’immagine è leggermente peggiore. Viene proposto solo ciò che il VDR supporta.",
+ "Der VDR kann nur per Software kodieren. Für Hardware braucht er eine passende Grafikkarte und das Plugin vdrpilot ab Version 0.29. Was es erkannt hat, steht im Log des VDR.": "Il VDR può codificare solo via software. Per l’hardware servono una scheda grafica adatta e il plugin vdrpilot dalla versione 0.29. Il log del VDR mostra che cosa è stato rilevato."
 }

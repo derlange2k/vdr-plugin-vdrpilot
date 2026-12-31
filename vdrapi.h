@@ -73,6 +73,9 @@ public:
   void Stop(void) { probe.Stop(); exporter.Stop(); }
   // Where recordings are exported to, has to be called before the server starts.
   void SetExportDirectory(const std::string &Directory) { exporter.SetDirectory(Directory); }
+  void SetDevice(const std::string &Device) { exporter.SetDevice(Device); }
+  // Finds out which encoders work, and writes it to the log. This may take some seconds.
+  void ProbeExport(void) { exporter.Probe(); }
   bool Exporting(void) const { return exporter.Busy(); }
   void SetCacheDirectory(const std::string &Directory) { formats.Load(Directory + "/formats"); }
   virtual bool Allowed(uint32_t Address) override { return allowed(Address); }

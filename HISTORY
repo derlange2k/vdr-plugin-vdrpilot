@@ -250,3 +250,12 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Exports: fixed black bars not being removed if there are trailers without bars before or
   after the film, or if the channel's logo is on top of a bar, as on Sky.
+
+2026-12-31: Version 0.29.0
+
+- Recordings can be exported with the encoder of the graphics card (VAAPI, NVENC or Quick
+  Sync), which can be chosen in the settings of the web app. The default is software.
+- At startup the plugin tests which encoders work for exports, and writes the result to
+  the log. The web app only offers these.
+- /api/recordings/<id>/export has the new parameter "encoder", and /api/exports returns the
+  working "encoders".

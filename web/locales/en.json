@@ -401,5 +401,10 @@
  "Öffne Aufnahme …": "Opening recording…",
  "„%@“ kommt im Programm der nächsten Tage nicht noch einmal vor.": "“%@” isn’t on again in the next few days.",
  "„%@“ löschen": "Delete “%@”",
- "„Ersetzen“ übernimmt die Datei mit ihrer Reihenfolge und ihren Trennern. „Nur neue“ hängt fehlende Kanäle an.": "“Replace” uses the file with its order and separators. “New Only” appends missing channels."
+ "„Ersetzen“ übernimmt die Datei mit ihrer Reihenfolge und ihren Trennern. „Nur neue“ hängt fehlende Kanäle an.": "“Replace” uses the file with its order and separators. “New Only” appends missing channels.",
+ "Encoder": "Encoder",
+ "Software": "Software",
+ "Hardware": "Hardware",
+ "Mit Hardware kodiert die Grafikkarte des VDR das Bild. Das ist meist schneller, bei gleicher Dateigröße ist das Bild aber etwas schlechter. Zur Wahl steht nur, was der VDR kann.": "With hardware, the VDR’s graphics card encodes the picture. This is usually faster, but the picture is slightly worse at the same file size. Only what the VDR supports is offered.",
+ "Der VDR kann nur per Software kodieren. Für Hardware braucht er eine passende Grafikkarte und das Plugin vdrpilot ab Version 0.29. Was es erkannt hat, steht im Log des VDR.": "The VDR can only encode in software. Hardware encoding requires a suitable graphics card and version 0.29 or later of the vdrpilot plugin. The VDR’s log shows what the plugin has detected."
 }

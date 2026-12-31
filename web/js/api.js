@@ -309,9 +309,9 @@ export const vdr = {
   }),
 
   /** Without commercials, runs in the background (plugin 0.26). */
-  startExport: (r, { removesCommercials, exportQuality: quality, exportCodec: codec }) => since('0.26', t('Für den Export braucht der VDR das Plugin vdrpilot ab Version 0.26.'),
-    () => load(`/api/recordings/${r.id}/export`, { method: 'POST', query: { start: seconds(r.date), quality, codec, ...(!removesCommercials && { cut: 0 }) } })),
-  exports: async () => (await get('/api/exports')).exports,
+  startExport: (r, { removesCommercials, exportQuality: quality, exportCodec: codec, exportEncoder: encoder }) => since('0.26', t('Für den Export braucht der VDR das Plugin vdrpilot ab Version 0.26.'),
+    () => load(`/api/recordings/${r.id}/export`, { method: 'POST', query: { start: seconds(r.date), quality, codec, encoder, ...(!removesCommercials && { cut: 0 }) } })),
+  exports: () => get('/api/exports'),
   removeExport: (number) => load(`/api/exports/${number}`, { method: 'DELETE' }),
 
   /** Starts a stream, waits until it can be played and returns its address. */

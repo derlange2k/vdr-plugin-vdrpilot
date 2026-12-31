@@ -7,7 +7,7 @@ import { contains, t } from './i18n.js';
 
 const defaults = {
   accent: 'blue', autoRefresh: true, interval: 3, resolution: 'medium', quality: 70,
-  marginBefore: 2, marginAfter: 10, fillsWidth: false, recordingOrder: 'date', showsClips: true, removesCommercials: true, exportQuality: 'medium', exportCodec: 'h264', remotePage: 'navigation', volume: 100,
+  marginBefore: 2, marginAfter: 10, fillsWidth: false, recordingOrder: 'date', showsClips: true, removesCommercials: true, exportQuality: 'medium', exportCodec: 'h264', exportEncoder: 'software', remotePage: 'navigation', volume: 100,
 };
 
 function stored() {
@@ -56,6 +56,8 @@ export const state = {
   recordings: [],
   /** Exports as MKV (plugin 0.26). */
   exports: [],
+  /** The codecs that work with software and hardware, unknown before plugin 0.29. */
+  exportEncoders: undefined,
   /** Space for recordings in bytes: total and free (plugin 0.14). */
   disk: undefined,
   isLoadingChannels: false,
@@ -483,16 +485,28 @@ export async function play(recording, fromBeginning) {
 /** The exports the plugin knows, nothing if it is too old for them. */
 export async function loadExports() {
   try {
-    update({ exports: await run(vdr.exports) });
+    const { exports, encoders } = await run(vdr.exports);
+    update({ exports, exportEncoders: encoders });
   } catch (error) {
     if (error.code === 'not_found') update({ exports: [] });
   }
 }
 
+/** What the VDR is able to do, and the user's choice, or the closest one that works there. */
+export function exportChoices() {
+  const available = state.exportEncoders ?? { software: ['h264', 'h265'], hardware: [] };
+  const encoders = ['software', 'hardware'].filter((name) => available[name]?.length);
+  const encoder = encoders.includes(settings.exportEncoder) ? settings.exportEncoder : encoders[0] ?? 'software';
+  const codecs = available[encoder] ?? [];
+  return { encoders, encoder, codecs, codec: codecs.includes(settings.exportCodec) ? settings.exportCodec : codecs[0] ?? 'h264' };
+}
+
 /** Returns true if the export has been started. */
 export async function startExport(recording) {
   try {
-    await run(() => vdr.startExport(recording, settings));
+    if (!state.exportEncoders) await loadExports();
+    const { encoder, codec } = exportChoices();
+    await run(() => vdr.startExport(recording, { ...settings, exportEncoder: encoder, exportCodec: codec }));
     vibrate(20);
     return true;
   } catch (error) {

@@ -623,24 +623,27 @@ Errors: `404 unknown_recording`, `409 changed`
 |---|---|
 | `codec` | Optional, since 0.28.0. `h264` (default) or `h265`, which keeps the resolution and colors of UHD. Older versions ignore it. |
 | `cut` | Optional. `0` keeps the whole recording: commercials aren't searched for, and editing marks don't count. |
+| `encoder` | Optional, since 0.29.0. `software` (default) or `hardware`. See `encoders` in the [list of exports](#get-apiexports) for what works. Older versions ignore it. |
 | `quality` | Optional, since 0.27.0. `low`, `medium` (default) or `high`, see the README. Older versions ignore it and create larger files. |
 | `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
 
 The reply is an [export](#get-apiexports). If this recording is already being exported or waiting, it is the existing one.
 
-Errors: `400 bad_quality`, `400 bad_codec`, `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
+Errors: `400 bad_quality`, `400 bad_codec`, `400 bad_encoder`, `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
 
 ### GET /api/exports
 
 (0.26.0) The exports since VDR was started, in the order in which they are processed.
 
 ```json
-{"available":true,"exports":[
+{"available":true,"encoders":{"software":["h264","h265"],"hardware":["h264"]},"exports":[
  {"id":3,"recording":12,"start":1798139700,"title":"Tatort","state":"converting","progress":0.412,"remaining":1260,"method":"logo","commercials":3,"duration":5310,"removed":1290}
 ]}
 ```
 
 `available` is `false` if the plugin has been started without `--export`.
+
+`encoders` (since 0.29.0, missing if `available` is `false`) lists the codecs that work with each encoder. All of them have been tested with a few pictures, so clients should only offer these. The first request after VDR's start may take a few seconds, because the encoders are still being tested.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -916,7 +919,7 @@ Errors have a status other than 200 and this body:
 | 500 | `cant_delete` | VDR can't delete the recording |
 | 500 | `cant_write` | VDR can't write to the directory for exports |
 | 500 | `unreadable` | The recording's index can't be read |
-| 501 | `no_encoder` | No usable encoder, see `/status`. For exports: FFmpeg has no libx264 or libx265 |
+| 501 | `no_encoder` | No usable encoder, see `/status`. For exports: the requested encoder doesn't work, `message` tells why |
 | 501 | `no_export_directory` | The plugin has been started without `--export` |
 | 501 | `old_format` | Recordings made by VDR versions before 1.7 can't be streamed or exported |
 | 503 | `too_many_exports` | 50 recordings are already waiting |
