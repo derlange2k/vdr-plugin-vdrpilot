@@ -112,7 +112,8 @@ static Bars FindBars(const Luma &Luma, int Width, int Height)
 {
   Bars b;
   // Only look at the middle, because the channel's logo may be on top of the bars.
-  const int x = Width / 5, nx = Width * 3 / 5 / 4, y = Height / 4, ny = Height / 2 / 2;
+  // Sky's reaches from 5 to 21 % of the width.
+  const int x = Width * 3 / 10, nx = Width * 2 / 5 / 4, y = Height / 4, ny = Height / 2 / 2;
   while (b.top < Height / 3 && IsBlack(Luma, x, b.top, 4, 0, nx))
         b.top++;
   while (b.bottom < Height / 3 && IsBlack(Luma, x, Height - 1 - b.bottom, 4, 0, nx))
@@ -158,7 +159,9 @@ static void Describe(const AVFrame *Frame, Sample &Sample)
 }
 
 // Stations sometimes change the format for a moment, so take what occurs most often.
-// The bars are those of the picture with the most content, except for some outliers.
+// The bars are those of the picture with the most content, except for some outliers. Before
+// and after a film there are often trailers without bars, so the first and last sixth only
+// count if there is more than that.
 static bool FindShape(const std::vector<Sample> &Samples, const std::vector<TimeSpan> &Parts, PictureShape &Shape)
 {
   typedef std::tuple<int, int, int, int> Format;
@@ -176,8 +179,9 @@ static bool FindShape(const std::vector<Sample> &Samples, const std::vector<Time
   if (kept.empty())
      return false;
   Format best = std::max_element(count.begin(), count.end(), [](const std::pair<const Format, int> &a, const std::pair<const Format, int> &b) { return a.second < b.second; })->first;
-  std::vector<int> left, top, right, bottom;
-  for (const Sample *s : kept) {
+  std::vector<Bars> all, middle;
+  for (size_t i = 0; i < kept.size(); i++) {
+      const Sample *s = kept[i];
       if (format(*s) != best)
          continue;
       Shape.width = s->width;
@@ -185,22 +189,27 @@ static bool FindShape(const std::vector<Sample> &Samples, const std::vector<Time
       Shape.sar = s->sar;
       Shape.colorspace = s->colorspace;
       if (!s->dark) {
-         left.push_back(s->bars.left);
-         top.push_back(s->bars.top);
-         right.push_back(s->bars.right);
-         bottom.push_back(s->bars.bottom);
+         all.push_back(s->bars);
+         if (i >= kept.size() / 6 && i < kept.size() - kept.size() / 6)
+            middle.push_back(s->bars);
          }
       }
-  auto size = [](std::vector<int> &v) {
-    if (v.empty())
-       return 0;
+  // The size that is only undercut by the given percentage of the pictures:
+  auto smallest = [](const std::vector<Bars> &List, int Bars::*Side, int Percent) {
+    std::vector<int> v;
+    for (const Bars &b : List)
+        v.push_back(b.*Side);
     std::sort(v.begin(), v.end());
-    return v[v.size() / 100];
+    return v.empty() ? 0 : v[v.size() * Percent / 100];
     };
-  Shape.left = double(size(left)) / Shape.width;
-  Shape.right = double(size(right)) / Shape.width;
-  Shape.top = double(size(top)) / Shape.height;
-  Shape.bottom = double(size(bottom)) / Shape.height;
+  auto size = [&](int Bars::*Side) {
+    const int whole = smallest(all, Side, 12);
+    return middle.empty() ? whole : std::min(whole, smallest(middle, Side, 1));
+    };
+  Shape.left = double(size(&Bars::left)) / Shape.width;
+  Shape.right = double(size(&Bars::right)) / Shape.width;
+  Shape.top = double(size(&Bars::top)) / Shape.height;
+  Shape.bottom = double(size(&Bars::bottom)) / Shape.height;
   return true;
 }
 

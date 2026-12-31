@@ -245,3 +245,8 @@ VDR Plugin 'vdrpilot' Revision History
   of the web app. UHD keeps its resolution and HDR then. All three levels of quality are
   available. This needs an FFmpeg with libx265.
 - /api/recordings/<id>/export has the new parameter "codec".
+
+2026-12-31: Version 0.28.1
+
+- Exports: fixed black bars not being removed if there are trailers without bars before or
+  after the film, or if the channel's logo is on top of a bar, as on Sky.
