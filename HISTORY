@@ -291,3 +291,8 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Exports keep the number of pictures per second of the recording, for example 50 with 720p
   and UHD. They were reduced to 25 before. Interlaced recordings are still deinterlaced.
+
+2026-12-31: Version 0.31.1
+
+- Searching for commercials is faster, because up to four pictures are examined at the same
+  time. The result is the same as before.

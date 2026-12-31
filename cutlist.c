@@ -11,6 +11,9 @@
 #include <string.h>
 #include <algorithm>
 #include <map>
+#include <memory>
+#include <system_error>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include "demux.h"
@@ -19,6 +22,7 @@
 #include "pilotconfig.h"
 
 #define SECOND 90000LL
+#define MAX_THREADS         4   // that examine pictures at the same time
 #define SAMPLE_SECONDS      2   // distance of the pictures that are examined
 #define MAX_SHAPE_PICTURES 300  // if only the shape is of interest
 #define LOGO_PICTURES      90   // to find out what the logo looks like
@@ -433,6 +437,41 @@ std::string RecordingTime(int64_t Time)
   return s;
 }
 
+// Calls Examine for 0 to Count - 1 in several threads, each of them with its own reader.
+// They inherit the priority of this thread, which is the only one to call Progress.
+static bool ForEachPicture(const std::string &Directory, double FramesPerSecond, int Count, const std::atomic<bool> &Stop,
+                           const std::function<void(RecordingReader &Reader, int Index)> &Examine, const std::function<void(double Progress)> &Progress, std::string &Error)
+{
+  std::vector<std::unique_ptr<RecordingReader>> readers;
+  const int wanted = std::max(1, std::min(std::min(MAX_THREADS, Count), int(std::thread::hardware_concurrency())));
+  while (int(readers.size()) < wanted) {
+        readers.emplace_back(new RecordingReader(Directory, FramesPerSecond));
+        if (!readers.back()->Load(Error))
+           return false;
+        }
+  std::atomic<int> next{0};
+  auto work = [&](RecordingReader &Reader, bool Report) {
+    int i;
+    while (!Stop && (i = next++) < Count) {
+          Examine(Reader, i);
+          if (Report)
+             Progress(double(i) / Count);
+          }
+    };
+  std::vector<std::thread> threads;
+  try {
+     for (size_t i = 1; i < readers.size(); i++)
+         threads.emplace_back(work, std::ref(*readers[i]), false);
+     }
+  catch (const std::system_error &) {
+     // The others do it alone then.
+     }
+  work(*readers[0], true);
+  for (std::thread &t : threads)
+      t.join();
+  return !Stop;
+}
+
 bool FindCommercials(const std::string &Directory, double FramesPerSecond, const CutRequest &Request, const std::atomic<bool> &Stop,
                      const std::function<void(double Progress)> &Progress, CutList &List, std::string &Error)
 {
@@ -457,12 +496,13 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
   LogoFinder finder;
   bool logo = false;
   if (search) {
-     for (int i = 0; i < LOGO_PICTURES; i++) {
-         if (Stop)
-            return false;
-         if (FramePtr gray = GrayPicture(reader, int64_t(length * (0.03 + 0.94 * i / LOGO_PICTURES))))
+     std::vector<FramePtr> pictures(LOGO_PICTURES);
+     auto examine = [&](RecordingReader &Reader, int i) { pictures[i] = GrayPicture(Reader, int64_t(length * (0.03 + 0.94 * i / LOGO_PICTURES))); };
+     if (!ForEachPicture(Directory, FramesPerSecond, LOGO_PICTURES, Stop, examine, [&](double p) { Progress(0.1 * p); }, Error))
+        return false;
+     for (const FramePtr &gray : pictures) {
+         if (gray)
             finder.Add(gray->data[0], gray->linesize[0]);
-         Progress(0.1 * i / LOGO_PICTURES);
          }
      logo = finder.Find();
      }
@@ -470,28 +510,28 @@ bool FindCommercials(const std::string &Directory, double FramesPerSecond, const
   int64_t step = SAMPLE_SECONDS * SECOND;
   if (!logo)
      step = std::max(step, length / MAX_SHAPE_PICTURES);
-  std::vector<Sample> samples;
+  std::vector<Sample> samples((length + step - 1) / step);
+  auto examine = [&](RecordingReader &Reader, int i) {
+    Sample &s = samples[i];
+    s.time = i * step;
+    FramePtr gray = GrayPicture(Reader, s.time, &s);
+    if (gray && logo) {
+       int background = 0;
+       double v = finder.Visible(gray->data[0], gray->linesize[0], background);
+       s.evidence = std::min(1.0, std::max(-1.0, (v - 0.4) * 4));
+       if (background > WHITE)
+          s.evidence *= s.evidence < 0 ? 0.1 : 1;
+       }
+    };
+  if (!ForEachPicture(Directory, FramesPerSecond, int(samples.size()), Stop, examine, [&](double p) { Progress(0.1 + 0.85 * p); }, Error))
+     return false;
   double visible = 0;
   int judged = 0;
-  for (int64_t t = 0; t < length; t += step) {
-      if (Stop)
-         return false;
-      Sample s;
-      s.time = t;
-      FramePtr gray = GrayPicture(reader, t, &s);
-      if (gray && logo) {
-         int background = 0;
-         double v = finder.Visible(gray->data[0], gray->linesize[0], background);
-         s.evidence = std::min(1.0, std::max(-1.0, (v - 0.4) * 4));
-         if (background > WHITE)
-            s.evidence *= s.evidence < 0 ? 0.1 : 1;
-         if (fabs(s.evidence) > 0.2) {
-            judged++;
-            visible += s.evidence > 0;
-            }
+  for (const Sample &s : samples) {
+      if (fabs(s.evidence) > 0.2) {
+         judged++;
+         visible += s.evidence > 0;
          }
-      samples.push_back(s);
-      Progress(0.1 + 0.85 * t / length);
       }
   if (std::none_of(samples.begin(), samples.end(), [](const Sample &s) { return s.width > 0; })) {
      Error = "there is no picture in this recording";
