@@ -327,3 +327,9 @@ VDR Plugin 'vdrpilot' Revision History
   the commercials that show the channel's logo.
 - The log shows whether the sound, the black bars or the logo determined the begin and the
   end of each break.
+
+2026-12-31: Version 0.35.0
+
+- Exports: Dolby Digital Plus (E-AC-3) is copied now instead of being converted to Dolby
+  Digital.
+- The log shows the bit rate of the recording's sound tracks.

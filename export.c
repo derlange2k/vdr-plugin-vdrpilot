@@ -185,7 +185,8 @@ struct Track {
   std::string language;      // ISO 639-2
   AVCodecID codec = AV_CODEC_ID_NONE;
   int channels = 0;
-  bool copy = false;         // it is Dolby Digital already
+  int64_t bitRate = 0;
+  bool copy = false;         // it is Dolby Digital (Plus) already
 };
 
 static std::string Language(const AVStream *Stream)
@@ -213,7 +214,8 @@ static std::vector<Track> SelectTracks(const AVFormatContext *Input)
           t.language = Language(s);
           t.codec = par->codec_id;
           t.channels = channels;
-          t.copy = par->codec_id == AV_CODEC_ID_AC3;
+          t.copy = par->codec_id == AV_CODEC_ID_AC3 || par->codec_id == AV_CODEC_ID_EAC3;
+          t.bitRate = par->bit_rate;
           bool special = s->disposition & (AV_DISPOSITION_VISUAL_IMPAIRED | AV_DISPOSITION_HEARING_IMPAIRED);
           for (const char *l : Special)
               special |= t.language == l;
@@ -1660,7 +1662,8 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   PilotLog(PLOG_INFO, "export: -> %s %dx%d %s%s, %d/%d pictures per second, quality %s: %s, at most %lld kbit/s", format.encoder.name.c_str(), format.width, format.height,
            av_get_pix_fmt_name(format.pixels), format.Hdr() ? " HDR" : "", format.fps.num, format.fps.den, Settings(format.quality).name, settings.c_str(), (long long)(pictures.Encoder()->rc_max_rate / 1000));
   for (auto &t : tracks)
-      PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
+      PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels, %lld kbit/s -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
+               (long long)(t->track.bitRate / 1000),
                t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");
   std::shared_ptr<AVBufferRef> decodingDevice;
   if (hardware)
