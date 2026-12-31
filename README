@@ -275,8 +275,8 @@ Software or hardware
 
 The settings also offer the choice between encoding in software (default) and in hardware
 with VAAPI, NVENC or Quick Sync. Hardware is usually faster, but the picture is slightly
-worse at the same file size. Decoding, deinterlacing and cropping are done by the processor
-in both cases.
+worse at the same file size. Deinterlacing and cropping are done by the processor in
+both cases.
 
 The graphics card then decodes the recording as well, if it is H.264 or H.265. The plugin
 tries that with some pictures before each export and compares them with those of the
