@@ -1,5 +1,6 @@
 // Tab "Kanäle": the VDR's list of channels with its separators. Changing, ordering, export and import.
 
+import { channelLogo } from '../logos.js';
 import { contains, t } from '../i18n.js';
 import * as store from '../store.js';
 import { state } from '../store.js';
@@ -89,7 +90,7 @@ export function channelsScreen() {
     const edit = () => (isEditing ? select(entry, box, !box.checked) : entry.isGroup ? editGroup(entry) : editChannel(entry));
     const content = entry.isGroup
       ? [h('strong', null, titleOf(entry)), entry.number > 0 && h('small', null, t('ab Nummer %@', entry.number))]
-      : [h('span', { class: 'number' }, entry.number),
+      : [h('span', { class: 'number' }, entry.number), channelLogo(entry),
          h('div', { class: 'what' }, h('strong', null, titleOf(entry)), h('span', null, [entry.provider, entry.source].filter(Boolean).join(' · '))),
          h('span', { class: 'marks' }, entry.isRadio && icon('radio', t('Radio')), entry.isEncrypted && icon('lock', t('Verschlüsselt')), entry.hasTimer && icon('timer', t('Timer')))];
     const line = h('div', { class: `entry ${entry.isGroup ? 'separator' : 'card'}`, 'data-id': entry.id },

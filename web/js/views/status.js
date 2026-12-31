@@ -1,5 +1,6 @@
 // Settings, "Status": what VDR and its computer are doing, updated every other second.
 
+import { channelLogo } from '../logos.js';
 import { vdr } from '../api.js';
 import * as i18n from '../i18n.js';
 import { t } from '../i18n.js';
@@ -97,7 +98,7 @@ function live(data) {
   const problem = { no_tuner: t('Kein Tuner frei, um das Format zu ermitteln.'), encrypted: t('Der Sender ist verschlüsselt und kann nicht entschlüsselt werden.'), no_signal: t('Der Sender liefert kein Signal.') }[data.error];
   const now = Date.now();
   return section(t('Läuft gerade'), h('div', { class: 'card' },
-    h('div', { class: 'now-title' }, h('span', { class: 'number' }, channel.number), h('div', null, h('h3', null, channel.name),
+    h('div', { class: 'now-title' }, h('span', { class: 'number' }, channel.number), channelLogo(channel), h('div', null, h('h3', null, channel.name),
       data.replaying ? h('p', null, t('Der VDR spielt gerade eine Aufnahme ab.')) : event && h('p', null, event.title))),
     event && !data.replaying && h('div', { class: 'now-time' }, h('span', null, i18n.time(new Date(event.start * 1000))),
       progress({ ...event, start: event.start * 1000 }, now), h('span', null, i18n.time(new Date((event.start + event.duration) * 1000)))),

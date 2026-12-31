@@ -214,6 +214,25 @@ nginx, /etc/nginx/sites-available/vdrpilot:
 
 Test (asks for the password): curl -u vdr https://vdr.example.com/status
 
+Logos of the channels
+---------------------
+
+The app and the web app show the logos that many skins use, such as skindesigner. By
+default they are taken from /usr/share/vdr/channellogos. For another directory start the
+plugin with
+
+  vdr -P "vdrpilot --logos=/path/to/channellogos"
+
+and with --logos=off there are none. The files must be PNG images, named after the
+channel in lower case:
+
+  das erste hd.png                Name of the channel
+  s19.2e-1-1019-10301.png         or its ID, for instance if the name contains a "/"
+
+Links to other files are fine. The ID counts first. New files are found within a minute,
+without restarting VDR. Transparent borders are cut off, and every logo gets a white or, if
+it is white itself, a dark background. Channels without a logo only show their name.
+
 Exporting recordings
 --------------------
 
@@ -413,6 +432,8 @@ in detail.
   /recording/<id>/clip.mp4    A few seconds of this recording as H.264 video
                               without sound. Optional:
                               ?position=<ms>&seconds=5&width=640&start=<start time>
+  /logo/<name>.png            Logo of a channel. The address is found in the field
+                              "logo" of the channels in /api/channels.
   /s/<stream>/index.m3u8      A running stream by its random id, as found in the
                               playlists above
   /stop                       Stops this device's stream immediately

@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.31.2";
+static const char *VERSION        = "0.32.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -90,6 +90,8 @@ private:
   SessionManager manager;
   PictureGrabber grabber;
   TeletextService teletext;
+  std::string logoDirectory;
+  ChannelLogos logos;
   cVdrApi api;
   HttpServer server;
   cSVDRPhosts hosts;
@@ -179,7 +181,8 @@ cPluginVdrpilot::cPluginVdrpilot(void)
 :manager(factory)
 ,grabber(factory, CapturePilotOsd)
 ,teletext(factory)
-,api(VERSION, [this](uint32_t Address) { return MayControl(Address); }, factory, manager)
+,logoDirectory(LOGO_DIRECTORY)
+,api(VERSION, [this](uint32_t Address) { return MayControl(Address); }, factory, manager, logos)
 ,server(manager, grabber, [this](uint32_t Address) { return Allowed(Address); }, &api)
 ,haveHosts(false)
 {
@@ -198,6 +201,9 @@ const char *cPluginVdrpilot::CommandLineHelp(void)
          "                           this option exporting isn't possible\n"
          "  -H NAME,  --host=NAME    also accept requests to this host name, may be\n"
          "                           given several times (see README, Access)\n"
+         "  -l DIR,   --logos=DIR    take the logos of the channels from this directory, or\n"
+         "                           show none with --logos=off (default:\n"
+         "                           " LOGO_DIRECTORY ")\n"
          "  -w DIR,   --web=DIR      deliver the web app in this directory instead of the\n"
          "                           installed one, or none with --web=off\n";
 }
@@ -208,17 +214,20 @@ bool cPluginVdrpilot::ProcessArgs(int argc, char *argv[])
     { "device", required_argument, NULL, 'd' },
     { "export", required_argument, NULL, 'e' },
     { "host", required_argument, NULL, 'H' },
+    { "logos", required_argument, NULL, 'l' },
     { "web", required_argument, NULL, 'w' },
     { NULL, 0, NULL, 0 }
     };
   int c;
-  while ((c = getopt_long(argc, argv, "d:e:H:w:", Options, NULL)) != -1) {
+  while ((c = getopt_long(argc, argv, "d:e:H:l:w:", Options, NULL)) != -1) {
         if (c == 'd')
            device = optarg;
         else if (c == 'e')
            api.SetExportDirectory(optarg);
         else if (c == 'H')
            server.AddHostName(optarg);
+        else if (c == 'l')
+           logoDirectory = optarg;
         else if (c == 'w')
            webDirectory = optarg;
         else
@@ -264,6 +273,9 @@ bool cPluginVdrpilot::Start(void)
   if (webDirectory != "off")
      server.SetWebDirectory(webDirectory);
   server.SetTeletext(&teletext);
+  if (logoDirectory != "off")
+     logos.SetDirectory(logoDirectory);
+  server.SetLogos(&logos);
   ApplySetup();
   manager.Start();
   // Testing the encoders may take a few seconds, so don't delay VDR's start:

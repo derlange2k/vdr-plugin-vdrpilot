@@ -89,6 +89,7 @@ Two more checks protect against web pages that try to control VDR:
 | GET | [`/recording/<id>/index.m3u8`](#get-recordingidindexm3u8) | Recording as an HLS stream | 0.5.0 |
 | GET | [`/recording/<id>/picture.jpg`](#get-recordingidpicturejpg) | Picture from a recording | 0.7.0 |
 | GET | [`/recording/<id>/clip.mp4`](#get-recordingidclipmp4) | Short video without sound from a recording | 0.13.0 |
+| GET | [`/logo/<name>.png`](#get-logonamepng) | Logo of a channel | 0.32.0 |
 | GET | [`/s/<stream>/…`](#get-sstream) | Playlists and segments of a running stream | 0.1.0, `index.m3u8` 0.8.0 |
 | GET | [`/stop`](#get-stop) | End this client's stream | 0.1.0 |
 | GET | [`/grab.jpg`](#get-grabjpg) | Current picture including the menu | 0.2.0 |
@@ -113,6 +114,7 @@ Two more checks protect against web pages that try to control VDR:
 | `radio` | `true`, optional | The channel has no picture |
 | `encrypted` | `true`, optional | The channel is encrypted. VDR may still be able to decrypt it. |
 | `teletext` | `true`, optional | The channel has [teletext](#teletext). (0.22.0) |
+| `logo` | string, optional | Address of the channel's [logo](#get-logonamepng) on this server. (0.32.0) |
 | `group` | string, optional | Name of the channel group, only in `/api/channels`. Missing for channels above the first group separator. (0.12.0) |
 
 ### Event
@@ -789,6 +791,14 @@ curl -o tv.jpg 'http://vdr:3080/grab.jpg?width=1280&height=720'
 ```
 
 Errors: `404 no_channel`, `404 unknown_channel`, `501 no_encoder`, `503 no_tuner`, `503 no_picture`, `503 no_decoder`, `504 no_signal`
+
+### GET /logo/\<name\>.png
+
+The logo of a channel as a PNG image. Don't build this address yourself, take it from the field `logo` of the [channel](#channel): it is already URL-encoded and contains the version of the file as `?v=`. As it changes along with the file, the reply can be cached for a year.
+
+The images are delivered as they are in the directory given with `--logos`. They often have wide transparent borders, and some are entirely black or white.
+
+Error: `404`
 
 ### GET /recording/\<id\>/picture.jpg
 

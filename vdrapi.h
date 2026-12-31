@@ -13,12 +13,14 @@
 #include <stdint.h>
 #include <time.h>
 #include "api.h"
+#include "channellogo.h"
 #include "export.h"
 #include "format.h"
 #include "probe.h"
 #include "session.h"
 #include "system.h"
 
+class cChannel;
 class cJson;
 class cRecording;
 
@@ -33,6 +35,7 @@ private:
   std::chrono::steady_clock::time_point grabFailed;
   FormatCache formats;
   SessionManager &manager;
+  ChannelLogos &logos;
   ChannelProbe probe;
   Exporter exporter;
   std::mutex systemMutex; // protects the following members
@@ -42,6 +45,8 @@ private:
   bool AddFormat(cJson &Json, const cRecording *Recording);
   ApiReply Info(void);
   ApiReply System(void);
+  cJson ChannelObject(const cChannel *Channel);
+  std::string ChannelJson(const cChannel *Channel, const char *Group = NULL);
   std::string LiveJson(void);
   ApiReply Channels(void);
   ApiReply ChannelList(void);
@@ -69,7 +74,7 @@ private:
   ApiReply Play(int Id, const ApiRequest &Request);
   ApiReply Export(int Id, const ApiRequest &Request);
 public:
-  cVdrApi(const char *Version, AccessCheck Allowed, SourceFactory &Factory, SessionManager &Manager);
+  cVdrApi(const char *Version, AccessCheck Allowed, SourceFactory &Factory, SessionManager &Manager, ChannelLogos &Logos);
   void Stop(void) { probe.Stop(); exporter.Stop(); }
   // Where recordings are exported to, has to be called before the server starts.
   void SetExportDirectory(const std::string &Directory) { exporter.SetDirectory(Directory); }

@@ -4,6 +4,7 @@
 // There is one player for the whole app: with picture in picture it goes on while its
 // view is closed.
 
+import { channelLogo } from '../logos.js';
 import { t } from '../i18n.js';
 import { clientID, vdr } from '../api.js';
 import * as store from '../store.js';
@@ -485,7 +486,7 @@ function update() {
   video.classList.toggle('fill', settings.fillsWidth && canFill());
 
   const subtitle = channel ? store.presentEvent(channel)?.title : recording.folder;
-  render(view.title, h('strong', null, channel ? `${channel.number}  ${channel.name}` : recording.title), subtitle && h('span', null, subtitle));
+  render(view.title, h('strong', null, channelLogo(channel, 'small'), channel ? `${channel.number}  ${channel.name}` : recording.title), subtitle && h('span', null, subtitle));
 
   const isFullscreen = document.fullscreenElement === view.element;
   const key = (title, symbol, action, className = '') => iconButton(title, symbol, action, className, { 'data-key': symbol });

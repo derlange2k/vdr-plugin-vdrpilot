@@ -11,6 +11,7 @@
 #include <string.h>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <memory>
 #include <system_error>
 #include <thread>
@@ -34,6 +35,7 @@
 #define MIN_LOGO_SHARE      0.5 // of the recording, otherwise it isn't the logo
 #define MIN_KEPT            0.6 // of the programme's duration, otherwise something is wrong
 #define BLACK              24   // brightness of a row or a picture
+#define PART_BORDER        60   // seconds next to a commercial break that may show something else
 #define DARK               30   // too dark to see where black bars begin
 #define SILENCE             0.003 // root mean square
 
@@ -165,17 +167,22 @@ static void Describe(const AVFrame *Frame, Sample &Sample)
 // Stations sometimes change the format for a moment, so take what occurs most often.
 // The bars are those of the picture with the most content, except for some outliers. Before
 // and after a film there are often trailers without bars, so the first and last sixth only
-// count if there is more than that.
+// count if there is more than that. The same applies to the time next to a commercial break:
+// there the station announces something in full size and with its logo.
 static bool FindShape(const std::vector<Sample> &Samples, const std::vector<TimeSpan> &Parts, PictureShape &Shape)
 {
   typedef std::tuple<int, int, int, int> Format;
   auto format = [](const Sample &s) { return Format(s.width, s.height, s.sar.num, s.sar.den); };
   std::map<Format, int> count;
   std::vector<const Sample *> kept;
+  std::set<const Sample *> border;
   for (const Sample &s : Samples) {
       for (const TimeSpan &p : Parts) {
           if (s.width && s.time >= p.begin && s.time < p.end) {
              kept.push_back(&s);
+             const int64_t distance = std::min<int64_t>(PART_BORDER * SECOND, (p.end - p.begin) / 4);
+             if (s.time < p.begin + distance || s.time >= p.end - distance)
+                border.insert(&s);
              count[format(s)]++;
              }
           }
@@ -194,7 +201,7 @@ static bool FindShape(const std::vector<Sample> &Samples, const std::vector<Time
       Shape.colorspace = s->colorspace;
       if (!s->dark) {
          all.push_back(s->bars);
-         if (i >= kept.size() / 6 && i < kept.size() - kept.size() / 6)
+         if (i >= kept.size() / 6 && i < kept.size() - kept.size() / 6 && !border.count(s))
             middle.push_back(s->bars);
          }
       }

@@ -173,9 +173,10 @@ int main(int argc, char *argv[])
   PilotConfig config;
   FileFactory factory;
   TestApi api;
+  ChannelLogos logos;
   std::string web, host, target, title = "Test", quality, codec, encoder;
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:q:C:S:")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:q:C:S:L:")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -185,6 +186,7 @@ int main(int argc, char *argv[])
           case 'c': EncryptedSeconds = atoi(optarg); break;
           case 'r': api.files.directory = api.files.name = optarg; break;
           case 'F': api.files.framesPerSecond = atof(optarg); break;
+          case 'L': logos.SetDirectory(optarg); break;
           case 'w': web = optarg; break;
           case 'H': host = optarg; break;
           case 'E': target = optarg; break;
@@ -214,6 +216,7 @@ int main(int argc, char *argv[])
   HttpServer server(manager, grabber, [](uint32_t Address) { return Address == htonl(INADDR_LOOPBACK); }, &api);
   TeletextService teletext(factory);
   server.SetTeletext(&teletext);
+  server.SetLogos(&logos);
   server.SetWebDirectory(web);
   server.AddHostName(host);
   if (!server.Start(config.port))

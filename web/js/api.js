@@ -137,7 +137,7 @@ async function since(version, message, request) {
 
 // --- Data ---
 
-const channel = (c) => ({ number: c.number, id: c.id, name: c.name ?? '', isRadio: c.radio ?? false, hasTeletext: c.teletext ?? false, group: c.group });
+const channel = (c) => ({ number: c.number, id: c.id, name: c.name ?? '', isRadio: c.radio ?? false, hasTeletext: c.teletext ?? false, group: c.group, logo: c.logo });
 
 function event(e) {
   const start = date(e.start);
@@ -189,7 +189,7 @@ function timer(r) {
 
 const channelEntry = (c) => ({
   id: c.id, isGroup: c.group ?? false, name: c.name ?? '', number: c.number, provider: c.provider ?? '', source: c.source,
-  isRadio: c.radio ?? false, isEncrypted: c.encrypted ?? false, hasTimer: c.timer ?? false,
+  isRadio: c.radio ?? false, isEncrypted: c.encrypted ?? false, hasTimer: c.timer ?? false, logo: c.logo,
 });
 
 const id = encodeURIComponent;

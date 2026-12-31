@@ -11,6 +11,7 @@
  *   GET /recording/<id>/index.m3u8, picture.jpg, clip.mp4  a recording, see API.md
  *   GET /stop[?client=<id>]                        ends the client's stream
  *   GET /status                                    codecs and running streams
+ *   GET /logo/<name>.png[?v=<version>]             logo of a channel
  *   GET, POST, DELETE /api/...                     controls VDR, see vdrapi.c
  *   GET /, /<file>                                 the web app, if there is one
  */
@@ -573,15 +574,19 @@ HttpServer::Response HttpServer::HandleFile(const Request &Request, const std::v
     { ".json", "application/json" }, { ".webmanifest", "application/manifest+json" }, { ".txt", "text/plain; charset=utf-8" },
     { ".svg", "image/svg+xml" }, { ".png", "image/png" }, { ".jpg", "image/jpeg" }, { ".ico", "image/x-icon" }, { ".woff2", "font/woff2" },
     };
-  Response r;
-  r.type.clear();
   for (auto &t : Types) {
       if (EndsWith(name, t.suffix))
-         r.type = t.type;
+         return SendFile(Request, name, t.type);
       }
-  if (r.type.empty())
-     return notFound;
-  int fd = open(name.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  return notFound;
+}
+
+HttpServer::Response HttpServer::SendFile(const Request &Request, const std::string &Name, const char *Type)
+{
+  const Response notFound = Error(404, "not_found", "there is nothing at this address");
+  Response r;
+  r.type = Type;
+  int fd = open(Name.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0)
      return notFound;
   struct stat st;
@@ -662,6 +667,21 @@ HttpServer::Response HttpServer::Handle(const Request &Request)
      r.body = grabber.Grab(channel, width, height, quality, status, code, message);
      if (r.body.empty())
         return Error(status, code, message);
+     return r;
+     }
+  if (path.size() == 2 && path[0] == "logo" && logos) {
+     std::string version;
+     bool isCurrent = false;
+     for (auto &a : Arguments(Request.query)) {
+         if (a.first == "v")
+            version = a.second;
+         }
+     const std::string file = logos->File(UrlDecode(path[1]), version, isCurrent);
+     if (file.empty())
+        return Error(404, "not_found", "there is no such logo");
+     r = SendFile(Request, file, "image/png");
+     if (isCurrent && r.status == 200)
+        r.maxAge = 365 * 24 * 3600; // another version has another address
      return r;
      }
   if (path.size() == 3 && path[0] == "live" && path[2] == "index.m3u8") {

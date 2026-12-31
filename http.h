@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include "api.h"
+#include "channellogo.h"
 #include "picture.h"
 #include "teletext.h"
 #include "session.h"
@@ -49,6 +50,7 @@ private:
   PictureGrabber &grabber;
   Api *api;
   TeletextService *teletext = NULL;
+  ChannelLogos *logos = NULL;
   AccessCheck allowed;
   int listener = -1;
   std::thread thread;
@@ -70,6 +72,7 @@ private:
   Response HandleApi(const Request &Request, const std::vector<std::string> &Path);
   Response HandleRecording(const Request &Request, const std::vector<std::string> &Path);
   Response HandleFile(const Request &Request, const std::vector<std::string> &Path);
+  Response SendFile(const Request &Request, const std::string &Name, const char *Type);
   static Response Error(int Status, const std::string &Code, const std::string &Message);
 public:
   HttpServer(SessionManager &Manager, PictureGrabber &Grabber, AccessCheck Allowed, Api *Api = NULL);
@@ -82,6 +85,8 @@ public:
   void SetWebDirectory(const std::string &Directory) { webDirectory = Directory; }
   // To be called before Start().
   void SetTeletext(TeletextService *Teletext) { teletext = Teletext; }
+  // To be called before Start().
+  void SetLogos(ChannelLogos *Logos) { logos = Logos; }
   bool Start(int Port);
   void Stop(void);
 };

@@ -120,13 +120,14 @@ static ApiReply ListReply(const char *Name, const std::string &List)
   return Reply("{\"" + std::string(Name) + "\":[" + List + "]}");
 }
 
-static cJson ChannelObject(const cChannel *Channel)
+cJson cVdrApi::ChannelObject(const cChannel *Channel)
 {
   cJson j;
   return j.Add("number", Channel->Number())
                 .Add("id", *Channel->GetChannelID().ToString())
                 .Add("name", Channel->Name())
                 .Add("shortName", Channel->ShortName())
+                .Add("logo", logos.Address(*Channel->GetChannelID().ToString(), Channel->Name()).c_str())
                 .Add("provider", Channel->Provider())
                 .Add("source", *cSource::ToString(Channel->Source()))
                 .Flag("radio", !Channel->Vpid())
@@ -134,7 +135,7 @@ static cJson ChannelObject(const cChannel *Channel)
                 .Flag("encrypted", Channel->Ca() >= CA_ENCRYPTED_MIN);
 }
 
-static std::string ChannelJson(const cChannel *Channel, const char *Group = NULL)
+std::string cVdrApi::ChannelJson(const cChannel *Channel, const char *Group)
 {
   return ChannelObject(Channel).Add("group", Group).Get();
 }
@@ -193,10 +194,11 @@ static time_t TimerStart(const cTimer *Timer)
 
 // --- cVdrApi ---------------------------------------------------------------
 
-cVdrApi::cVdrApi(const char *Version, AccessCheck Allowed, SourceFactory &Factory, SessionManager &Manager)
+cVdrApi::cVdrApi(const char *Version, AccessCheck Allowed, SourceFactory &Factory, SessionManager &Manager, ChannelLogos &Logos)
 :version(Version)
 ,allowed(Allowed)
 ,manager(Manager)
+,logos(Logos)
 ,probe(Factory)
 {
 }

@@ -1,6 +1,7 @@
 // Tab "Jetzt": all channels with their present programme, the guide of one channel and
 // the details of a programme.
 
+import { channelLogo, hasLogos } from '../logos.js';
 import * as i18n from '../i18n.js';
 import { t } from '../i18n.js';
 import * as store from '../store.js';
@@ -147,7 +148,7 @@ export function nowScreen() {
     render(list, h('div', { class: 'results' },
       channels.length > 0 && h('section', null, h('h2', { class: 'section' }, icon('tv'), t('Sender')), channels.map((channel) =>
         h('div', { class: 'card row' }, h('a', { href: channelAddress(channel), 'data-key': `channel ${channel.id}` },
-          h('div', { class: 'when' }, h('b', { class: 'quiet' }, channel.number)), h('div', { class: 'what' }, h('strong', null, channel.name)))))),
+          h('div', { class: 'when' }, h('b', { class: 'quiet' }, channel.number)), channelLogo(channel), h('div', { class: 'what' }, h('strong', null, channel.name)))))),
       sections(entries, now),
       result?.note && h('p', { class: 'note' }, result.note)));
     if (channels.length || entries.length) return undefined;
@@ -235,8 +236,8 @@ function tile(channel, now, showsDescription) {
   const unavailable = (label, symbol) => iconButton(label, symbol, undefined, '', { disabled: true });
   const subtitle = event?.shortText !== event?.title && event?.shortText;
   const element = h('div', { class: 'tile highlighted' },
-    h('a', { class: 'tile-head', href: channelAddress(channel), 'data-key': channel.id, draggable: 'false' },
-      h('span', { class: 'number' }, channel.number), h('strong', null, channel.name),
+    h('a', { class: `tile-head${hasLogos(state.channels) ? ' with-logo' : ''}`, href: channelAddress(channel), 'data-key': channel.id, draggable: 'false' },
+      channelLogo(channel), h('span', { class: 'number' }, channel.number), h('strong', null, channel.name),
       channel.isRadio && icon('radio', t('Radio')),
       isCurrent && h('span', { class: 'tint' }, icon('tv-play', t('Läuft gerade auf dem VDR')))),
     h('a', { class: 'tile-event', href: event ? eventAddress(event, channel) : channelAddress(channel), 'data-key': `now ${channel.id}`, draggable: 'false' },
@@ -344,7 +345,8 @@ export function channelScreen(channelID) {
       header({ back: `#/${opener}`, actions: channel && [
         iconButton(t('Aktualisieren'), 'refresh', loader.load, isLoading ? 'busy' : '', { 'data-key': 'refresh' }), switchButton(channel)] }),
       channel && h('div', { class: 'channel-head' },
-        h('div', null, h('h1', null, channel.name),
+        channelLogo(channel, 'large'),
+        h('div', { class: 'channel-title' }, h('h1', null, channel.name),
           h('div', { class: 'chips' }, chip(t('Kanal %@', channel.number), 'number'), channel.isRadio && chip(t('Radio'), 'radio'))),
         h('div', { class: 'channel-actions' },
           channel.hasTeletext && button(t('Teletext'), { symbol: 'teletext', onclick: () => openTeletext(channel), 'data-key': 'teletext' }),
@@ -378,7 +380,7 @@ function row(event, channel, now, showsChannel = false) {
   return h('div', { class: `card row${running ? ' highlighted' : ''}` },
     h('a', { href: eventAddress(event, channel), 'data-key': `event ${channel.id} ${event.id}` },
       h('div', { class: 'when' }, h('b', { class: running ? 'tint' : '' }, i18n.time(event.start)), h('span', null, i18n.time(event.end))),
-      h('div', { class: 'what' }, h('strong', null, event.title), showsChannel && h('span', { class: 'tint' }, channel.name),
+      h('div', { class: 'what' }, h('strong', null, event.title), showsChannel && h('span', { class: 'tint' }, channelLogo(channel, 'small'), channel.name),
         event.shortText && h('span', null, event.shortText),
         running && h('div', { class: 'running' }, chip(t('Läuft'), 'live', 'tinted'), progress(event, now)))),
     timerButton(event, channel));
@@ -408,7 +410,7 @@ export function eventScreen(channelID, eventID) {
     const running = isRunning(event, now);
     render(element,
       header({ back, actions: [timerButton(event, channel), repeatsLink(event, channel), switchButton(channel)] }),
-      detailHead(event.title, `${channel.number}  ${channel.name}`, event.shortText),
+      detailHead(event.title, [channelLogo(channel), `${channel.number}  ${channel.name}`], event.shortText),
       h('div', { class: 'card facts' },
         h('div', null, fact(days([event])[0][0], `${i18n.time(event.start)} – ${i18n.time(event.end)}`), fact(t('Dauer'), i18n.duration(event.duration))),
         running && [progress(event, now), h('div', { class: 'state' }, h('span', { class: 'tint' }, icon('live'), t('Läuft')),

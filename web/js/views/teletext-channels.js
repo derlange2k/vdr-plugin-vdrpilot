@@ -1,6 +1,7 @@
 // Tab "Teletext": the channels that have teletext, next to it the pages of the chosen one.
 // Narrow windows show either of them.
 
+import { channelLogo } from '../logos.js';
 import { contains, t } from '../i18n.js';
 import * as store from '../store.js';
 import { state } from '../store.js';
@@ -25,7 +26,7 @@ export function teletextScreen(channelID) {
 
   function entry(channel) {
     return h('a', { href: `#/teletext/${encodeURIComponent(channel.id)}`, 'data-key': channel.id, 'aria-current': channel.id === channelID && 'true' },
-      h('span', { class: 'number' }, channel.number), h('strong', null, channel.name));
+      h('span', { class: 'number' }, channel.number), channelLogo(channel), h('strong', null, channel.name));
   }
 
   function update() {

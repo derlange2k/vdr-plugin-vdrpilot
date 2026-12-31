@@ -301,3 +301,12 @@ VDR Plugin 'vdrpilot' Revision History
 
 - Searching for the exact begin and end of commercials uses all processor cores.
 - x265 encodes several pictures at the same time.
+
+2026-12-31: Version 0.32.0
+
+- Logos of the channels in the web app and the app. They are taken from the directory
+  /usr/share/vdr/channellogos, which skins like skindesigner use, or the one given with the
+  new option --logos.
+- Channels have the new field "logo" with the address of the logo, and /logo/ delivers it.
+- Exports: black bars are cut off again if the station shows an announcement in full size
+  next to the commercials.

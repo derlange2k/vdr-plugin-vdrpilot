@@ -149,6 +149,31 @@ nav a[aria-current] { color: var(--accent); background: var(--fill); }
 .tile-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile-head .icon { width: 14px; height: 14px; color: var(--secondary); vertical-align: 0; }
 .tile-head .tint .icon { color: inherit; }
+/* Beside the logo there is no space for number and name in one line. */
+.tile-head.with-logo { display: grid; grid-template-columns: auto 1fr auto auto; grid-template-rows: 16px 20px; align-items: center; gap: 0 4px; }
+.with-logo .channel-logo { grid-row: 1 / 3; margin-right: 5px; }
+.with-logo .number { grid-column: 2; grid-row: 1; }
+.with-logo strong { grid-column: 2 / -1; grid-row: 2; font-size: 15px; }
+
+/* --- Logos of the channels --- */
+
+.channel-logo { --height: 34px; display: inline-flex; flex: none; align-self: center; width: calc(var(--height) * 1.5); height: var(--height); padding: calc(var(--height) * .1);
+  border-radius: calc(var(--height) * .22); background: #fff; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .1); vertical-align: middle; }
+.channel-logo.on-dark { background: #33363c; }
+.channel-logo:empty { background: var(--fill); box-shadow: none; }
+.channel-logo.missing { display: none; }
+.channel-logo img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.channel-logo.small { --height: 18px; margin-right: 6px; vertical-align: -4px; }
+.channel-logo.large { --height: 56px; }
+.detail-head .channel-logo { margin-right: 8px; }
+.guide-logo { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.guide-logo .channel-logo { --height: 26px; margin-bottom: 3px; }
+.guide-logo .number { display: flex; align-items: center; }
+@media (max-width: 699.98px) {
+  .with-logo .channel-logo { --height: 28px; margin-right: 3px; }
+  .with-logo strong { font-size: 14px; }
+  .guide-logo { gap: 3px; } .guide-logo .channel-logo { --height: 24px; }
+}
 .number { font-size: 12px; color: var(--secondary); font-variant-numeric: tabular-nums; }
 /* "Jetzt": head, programme and actions, each on its own */
 .tiles.now .tile { padding: 12px 12px 4px; contain-intrinsic-size: auto 180px; }
@@ -270,7 +295,7 @@ video:not(.playing):is(.preview *, .picture *) { opacity: 0; }
 .guide-row { position: relative; height: 68px; }
 .guide-channel { position: sticky; z-index: 2; left: 0; display: flex; flex-direction: column; justify-content: center; width: var(--column); height: 100%; padding: 0 6px 0 16px; background: var(--background); }
 .guide-channel strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px; line-height: 15px; }
-.guide-channel .number { font-size: 11px; } .guide-channel .icon { width: 12px; height: 12px; margin-left: 4px; }
+.guide-channel .number { font-size: 11px; } .guide-channel .icon { width: 12px; height: 12px; margin-left: 3px; }
 .guide-event {
   position: absolute; top: 3px; bottom: 3px; border-radius: 12px; background: var(--card); border: 1px solid var(--border); overflow: hidden; overflow: clip;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
@@ -323,6 +348,7 @@ video:not(.playing):is(.preview *, .picture *) { opacity: 0; }
 
 .channel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 4px 0; }
 .channel-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.channel-title { flex: 1; min-width: 160px; }
 .channel-head h1 { font-size: 28px; margin-bottom: 8px; overflow-wrap: anywhere; }
 
 .row { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 0; margin-bottom: 10px; content-visibility: auto; contain-intrinsic-size: auto 76px; }

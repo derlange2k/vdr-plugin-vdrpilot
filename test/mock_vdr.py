@@ -21,7 +21,7 @@ import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 NAMES = ["Das Erste HD", "ZDF HD", "WDR HD Köln", "arte HD", "3sat HD", "KiKA HD", "Bayern 1", "ONE HD", "tagesschau24 HD",
          "phoenix HD", "NDR FS HH HD", "SWR BW HD", "Kein EPG TV", "Verschlüsselt TV"]
@@ -65,9 +65,9 @@ def line(item):
 class Vdr:
     """The state of the pretended VDR."""
 
-    def __init__(self, media=None, picture=None, login=None, clip=None, old=False, hardware=("h264", "h265")):
+    def __init__(self, media=None, picture=None, login=None, clip=None, old=False, hardware=("h264", "h265"), logos=None):
         now = int(time.time())
-        self.media, self.login, self.old = media, login, old
+        self.media, self.login, self.old, self.logos = media, login, old, logos
         self.clip = clip.read_bytes() if clip else None
         self.picture = picture.read_bytes() if picture else JPEG
         self.lock = threading.Lock()
@@ -113,8 +113,11 @@ class Vdr:
                 group = item["name"] or group
             else:
                 item["number"] = number
+                file = f"{item['name'].lower()}.png"
+                if self.logos and "/" not in file and (self.logos / file).is_file():
+                    item["logo"] = f"/logo/{quote(file)}?v=1"
                 number += 1
-                self.channels.append({k: item[k] for k in ("number", "id", "name", "provider", "source")}
+                self.channels.append({k: item[k] for k in ("number", "id", "name", "provider", "source", "logo") if k in item}
                                      | ({"radio": True} if item["video"].startswith("0") else {}) | ({"teletext": True} if item["teletext"][0] != "0" else {}) | ({"group": group} if group else {}))
         if hasattr(self, "current"):
             self.current = next((c for c in self.channels if c["id"] == self.current["id"]), self.channels[0])
@@ -240,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(vdr.picture, kind="image/jpeg", **({} if vdr.old else {"X-Position": args.get("position", "1800000")}))
         if path[:1] == ["recording"] and path[2:] == ["clip.mp4"] and not vdr.old:
             return self.send(vdr.clip, kind="video/mp4") if vdr.clip else self.error(501, "no_encoder")
+        if path[:1] == ["logo"] and vdr.logos and path[1:] and "/" not in path[1] and (vdr.logos / path[1]).is_file():
+            return self.send((vdr.logos / path[1]).read_bytes(), kind="image/png")
         if path == ["stop"]:
             vdr.sessions = {k: s for k, s in vdr.sessions.items() if s["client"] != args.get("client")}
             return self.send({})
@@ -404,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
                                  **{"Content-Disposition": 'attachment; filename="channels.conf"'})
             return self.import_channels(args)
         if get and len(path) == 1:
-            keys = ("id", "group", "number", "name", "provider", "source")
+            keys = ("id", "group", "number", "name", "provider", "source", "logo")
             return self.send({"entries": [{**{k: item[k] for k in keys if item.get(k)}, "id": i,
                                            **({"timer": True} if vdr.used(item) else {}),
                                            **({"radio": True} if item.get("video", "1")[0] == "0" else {})}
@@ -548,9 +553,10 @@ if __name__ == "__main__":
     parser.add_argument("--clip", type=Path, help="MP4 file for the previews of recordings")
     parser.add_argument("--old", action="store_true", help="behave like version 0.8 of the plugin")
     parser.add_argument("--hardware", default="h264,h265", help="codecs the graphics card can encode, may be empty")
+    parser.add_argument("--logos", type=Path, help="directory with logos named like the channels, in lower case")
     parser.add_argument("--login", help="require user:password, like a reverse proxy")
     options = parser.parse_args()
-    serve(options.port, media=options.media, picture=options.picture, login=options.login, clip=options.clip, old=options.old,
+    serve(options.port, media=options.media, picture=options.picture, login=options.login, clip=options.clip, old=options.old, logos=options.logos,
           hardware=[c for c in options.hardware.split(",") if c])
     print(f"http://127.0.0.1:{options.port}/", flush=True)
     threading.Event().wait()

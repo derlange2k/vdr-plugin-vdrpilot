@@ -1,5 +1,6 @@
 // Tab "Timer": all timers by day, and changing one of them.
 
+import { channelLogo } from '../logos.js';
 import * as i18n from '../i18n.js';
 import { t } from '../i18n.js';
 import * as store from '../store.js';
@@ -73,7 +74,7 @@ function row(timer) {
       h('div', { class: 'when' }, timer.begin && timer.end
         ? [h('b', null, i18n.time(timer.begin)), h('span', null, i18n.time(timer.end))]
         : icon('repeat', t('Wiederholend'))),
-      h('div', { class: 'what' }, h('strong', null, timer.name), channel && h('span', null, channel.name),
+      h('div', { class: 'what' }, h('strong', null, timer.name), channel && h('span', null, channelLogo(channel, 'small'), channel.name),
         (timer.isRecording || !timer.isActive || timer.isRepeating || timer.folder) && h('div', { class: 'chips' },
           timer.isRecording && chip(t('Nimmt auf'), 'record-on', 'red'),
           !timer.isActive && chip(t('Ausgeschaltet'), 'paused'),
@@ -163,7 +164,7 @@ function edit(timer, channel) {
     },
   },
     h('h2', null, t('Timer bearbeiten')),
-    group(h('div', { class: 'form-row' }, title), channel && line(t('Sender'), h('em', null, channel.name)), line(t('Eingeschaltet'), active)),
+    group(h('div', { class: 'form-row' }, title), channel && line(t('Sender'), h('em', null, channelLogo(channel, 'small'), channel.name)), line(t('Eingeschaltet'), active)),
     h('p', { class: 'footer' }, timer.isRecording
       ? t('Die Aufnahme läuft bereits, daher lässt sich nur noch das Ende ändern.')
       : t('Mit ~ legst du die Aufnahme in einen Ordner, z. B. Serien~Titel.')),

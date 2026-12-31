@@ -1,6 +1,7 @@
 // "Programmheft": all channels below each other, their programmes of the next days on a timeline.
 // The hours and the channels stay in place while scrolling.
 
+import { channelLogo } from '../logos.js';
 import * as i18n from '../i18n.js';
 import { t } from '../i18n.js';
 import * as store from '../store.js';
@@ -162,7 +163,7 @@ export function guideScreen() {
   }
 
   const channelCell = (channel) => h('a', { class: 'guide-channel', href: channelAddress(channel), 'data-key': channel.id, draggable: 'false' },
-    h('span', { class: 'number' }, channel.number, channel.id === state.currentChannel?.id && h('span', { class: 'tint' }, icon('tv-play', t('Läuft gerade auf dem VDR')))),
+    h('div', { class: 'guide-logo' }, channelLogo(channel), h('span', { class: 'number' }, channel.number, channel.id === state.currentChannel?.id && h('span', { class: 'tint' }, icon('tv-play', t('Läuft gerade auf dem VDR'))))),
     h('strong', null, channel.name));
 
   function content(channel, hasFailed) {
@@ -221,7 +222,7 @@ export function guideScreen() {
     line.setAttribute('style', left(Date.now()));
     const inGroup = state.channels.filter((channel) => channel.group === selectedGroup);
     const channels = selectedGroup && inGroup.length ? inGroup : state.channels;
-    const key = channels.map((channel) => `${channel.id} ${channel.name}`).join();
+    const key = channels.map((channel) => `${channel.id} ${channel.name} ${channel.logo}`).join();
     if (key !== shown) {
       const { left: x, top } = position;
       shown = key;
