@@ -1626,6 +1626,8 @@ ApiReply cVdrApi::Export(int Id, const ApiRequest &Request)
      return ApiReply::Error(400, "bad_codec", "the codec must be h264 or h265");
   if (!ParseExportEncoder(Request.Arg("encoder"), r.hardware))
      return ApiReply::Error(400, "bad_encoder", "the encoder must be software or hardware");
+  if (!ParseExportFormat(Request.Arg("format"), r.format))
+     return ApiReply::Error(400, "bad_format", "the format must be mkv or dvd");
   {
     LOCK_RECORDINGS_READ;
     const cRecording *Recording = Recordings->GetById(Id);

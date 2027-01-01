@@ -25,9 +25,8 @@
  "Alle Sender": "Tutti i canali",
  "Alle Sender auf einer Zeitachse": "Tutti i canali su una linea temporale",
  "Als MKV exportieren": "Esporta come MKV",
- "Export als MKV": "Esportazione come MKV",
  "Werbung entfernen": "Rimuovi la pubblicità",
- "Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die MKV-Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.": "Se è disattivato, il VDR non cerca la pubblicità durante l’esportazione. Il file MKV contiene allora l’intera registrazione, con i margini prima e dopo. I segni di taglio vengono ignorati.",
+ "Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.": "Se è disattivato, il VDR non cerca la pubblicità durante l’esportazione. Il file contiene allora l’intera registrazione, con i margini prima e dopo. I segni di taglio vengono ignorati.",
  "Qualität": "Qualità",
  "Niedrig": "Bassa",
  "Mittel": "Media",
@@ -406,5 +405,16 @@
  "Software": "Software",
  "Hardware": "Hardware",
  "Mit Hardware kodiert die Grafikkarte des VDR das Bild. Das ist meist schneller, bei gleicher Dateigröße ist das Bild aber etwas schlechter. Zur Wahl steht nur, was der VDR kann.": "Con l’hardware, la scheda grafica del VDR codifica l’immagine. Di solito è più veloce, ma a parità di dimensione del file l’immagine è leggermente peggiore. Viene proposto solo ciò che il VDR supporta.",
- "Der VDR kann nur per Software kodieren. Für Hardware braucht er eine passende Grafikkarte und das Plugin vdrpilot ab Version 0.29. Was es erkannt hat, steht im Log des VDR.": "Il VDR può codificare solo via software. Per l’hardware servono una scheda grafica adatta e il plugin vdrpilot dalla versione 0.29. Il log del VDR mostra che cosa è stato rilevato."
+ "Der VDR kann nur per Software kodieren. Für Hardware braucht er eine passende Grafikkarte und das Plugin vdrpilot ab Version 0.29. Was es erkannt hat, steht im Log des VDR.": "Il VDR può codificare solo via software. Per l’hardware servono una scheda grafica adatta e il plugin vdrpilot dalla versione 0.29. Il log del VDR mostra che cosa è stato rilevato.",
+ "Export": "Esportazione",
+ "Format": "Formato",
+ "Export als MKV oder DVD": "Esportazione come MKV o DVD",
+ "MKV-Datei": "File MKV",
+ "DVD (ISO-Image)": "DVD (immagine ISO)",
+ "Als DVD exportieren": "Esporta come DVD",
+ "Exportiere als DVD …": "Esportazione come DVD…",
+ "Als DVD exportiert": "Esportata come DVD",
+ "Auf dem VDR fehlen die Programme dvdauthor und genisoimage.": "Sul VDR mancano i programmi dvdauthor e genisoimage.",
+ "Für DVDs braucht der VDR die Programme dvdauthor und genisoimage und das Plugin vdrpilot ab Version 0.37.": "Per i DVD, il VDR ha bisogno dei programmi dvdauthor e genisoimage e del plugin vdrpilot dalla versione 0.37.",
+ "Der VDR erstellt ein Image für eine DVD mit 4,7 GB, ohne Menü. Das Bild wird auf 720 × 576 Punkte verkleinert und nutzt den Platz so gut wie möglich aus. Je länger die Aufnahme, desto schlechter die Qualität, mehr als 4 Stunden sind nicht möglich.": "Il VDR crea un’immagine per un DVD da 4,7 GB, senza menu. Il video viene ridotto a 720 × 576 pixel e sfrutta al meglio lo spazio disponibile. Più lunga è la registrazione, peggiore è la qualità; non sono possibili più di 4 ore."
 }

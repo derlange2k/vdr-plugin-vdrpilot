@@ -15,7 +15,7 @@
 #include "vdrapi.h"
 #include "vdrsource.h"
 
-static const char *VERSION        = "0.36.0";
+static const char *VERSION        = "0.37.0";
 static const char *DESCRIPTION    = trNOOP("Live TV and remote control for iPhone and iPad");
 
 #define HOSTSFILE "vdrpilothosts.conf"
@@ -197,8 +197,8 @@ const char *cPluginVdrpilot::CommandLineHelp(void)
 {
   return "  -d DEV,   --device=DEV   use the given render node for VAAPI\n"
          "                           (default: the first one that works)\n"
-         "  -e DIR,   --export=DIR   where to put recordings exported as MKV files, without\n"
-         "                           this option exporting isn't possible\n"
+         "  -e DIR,   --export=DIR   where to put recordings exported as MKV files or DVD\n"
+         "                           images, without this option exporting isn't possible\n"
          "  -H NAME,  --host=NAME    also accept requests to this host name, may be\n"
          "                           given several times (see README, Access)\n"
          "  -l DIR,   --logos=DIR    take the logos of the channels from this directory, or\n"

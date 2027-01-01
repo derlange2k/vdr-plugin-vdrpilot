@@ -6,13 +6,14 @@
  * Usage: pilot-test [-p port] [-e encoder] [-f full frame rate 1|2] [-s segment seconds] [-x max sessions]
  *                   [-c seconds] [-l count] [-m] [-r directory] [-F frames per second] [-t pid] file.ts...
  *        pilot-test -r directory [-F frames per second] -E target directory [-T title]
- *                   [-q low|medium|high] [-C h264|h265] [-S software|hardware]
+ *                   [-q low|medium|high] [-C h264|h265] [-S software|hardware] [-O mkv|dvd] [-W]
  * -c simulates a channel that is encrypted for the first seconds, -l lets the
  * first streams lose their tuner after two seconds. -m shows a menu in the pictures
  * from /grab.jpg, SIGUSR1 switches to the next channel.
  * -r serves a VDR recording as /recording/1/index.m3u8, -F gives its frame rate.
  * -t gives the PID of the teletext in the files.
- * -E exports the recording without its commercials to an MKV file and quits.
+ * -E exports the recording without its commercials to an MKV file, or to a DVD's image with
+ * -O dvd, and quits. -W keeps the whole recording.
  * The files are available as channels 1, 2, ... and are repeated endlessly.
  */
 
@@ -139,7 +140,7 @@ static bool TestMenu(OsdImage &Osd)
   return true;
 }
 
-static int Export(const RecordingFiles &Files, const std::string &Directory, const std::string &Title, const std::string &Quality, const std::string &Codec, const std::string &Encoder)
+static int Export(const RecordingFiles &Files, const std::string &Directory, const std::string &Title, const std::string &Quality, const std::string &Codec, const std::string &Encoder, const std::string &Format, bool Whole)
 {
   Exporter exporter;
   exporter.SetDirectory(Directory);
@@ -148,8 +149,9 @@ static int Export(const RecordingFiles &Files, const std::string &Directory, con
   request.framesPerSecond = Files.framesPerSecond > 0 ? Files.framesPerSecond : 25;
   request.start = time(NULL);
   request.title = Title;
-  if (!ParseExportQuality(Quality, request.quality) || !ParseExportCodec(Codec, request.codec) || !ParseExportEncoder(Encoder, request.hardware)) {
-     fprintf(stderr, "unknown quality, codec or encoder\n");
+  request.cut.wholeRecording = Whole;
+  if (!ParseExportQuality(Quality, request.quality) || !ParseExportCodec(Codec, request.codec) || !ParseExportEncoder(Encoder, request.hardware) || !ParseExportFormat(Format, request.format)) {
+     fprintf(stderr, "unknown quality, codec, encoder or format\n");
      return 2;
      }
   std::string code, error;
@@ -174,9 +176,10 @@ int main(int argc, char *argv[])
   FileFactory factory;
   TestApi api;
   ChannelLogos logos;
-  std::string web, host, target, title = "Test", quality, codec, encoder;
+  std::string web, host, target, title = "Test", quality, codec, encoder, format;
+  bool whole = false;
   int c;
-  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:q:C:S:L:")) != -1) {
+  while ((c = getopt(argc, argv, "p:e:f:s:x:c:l:mr:F:w:H:t:E:T:q:C:S:L:O:W")) != -1) {
         switch (c) {
           case 'p': config.port = atoi(optarg); break;
           case 'e': config.encoder = optarg; break;
@@ -194,6 +197,8 @@ int main(int argc, char *argv[])
           case 'q': quality = optarg; break;
           case 'C': codec = optarg; break;
           case 'S': encoder = optarg; break;
+          case 'O': format = optarg; break;
+          case 'W': whole = true; break;
           case 't': TeletextPid = strtol(optarg, NULL, 0); break;
           case 'm': ShowMenu = true; break;
           case 'l': LoseCount = atoi(optarg); break;
@@ -206,7 +211,7 @@ int main(int argc, char *argv[])
   signal(SIGUSR1, [](int) { CurrentChannel = CurrentChannel % NumFiles + 1; });
   signal(SIGTERM, [](int) { Quit = 1; });
   if (!target.empty())
-     return Export(api.files, target, title, quality, codec, encoder);
+     return Export(api.files, target, title, quality, codec, encoder, format, whole);
   SessionManager manager(factory);
   manager.SetConfig(config);
   if (!manager.Codecs()->Usable())

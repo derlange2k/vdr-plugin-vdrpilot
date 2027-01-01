@@ -1,5 +1,5 @@
 /*
- * export.h: Converting recordings without commercials to MKV files
+ * export.h: Converting recordings without commercials to MKV files and DVDs
  *
  * See the README file for copyright information and how to reach the author.
  */
@@ -21,10 +21,12 @@
 
 enum class ExportQuality { low, medium, high };
 enum class ExportCodec { h264, h265 };
+enum class ExportFormat { mkv, dvd };
 
 // These return false if there is no such value. An empty name leaves it as it is.
 bool ParseExportQuality(const std::string &Name, ExportQuality &Quality);
 bool ParseExportCodec(const std::string &Name, ExportCodec &Codec);
+bool ParseExportFormat(const std::string &Name, ExportFormat &Format);
 bool ParseExportEncoder(const std::string &Name, bool &Hardware); // "software" or "hardware"
 
 struct ExportRequest {
@@ -34,13 +36,15 @@ struct ExportRequest {
   time_t start = 0;             // of the recording, the client's key for it
   std::string title;            // from the programme guide, UTF-8
   CutRequest cut;
+  ExportFormat format = ExportFormat::mkv;
+  // Not for DVDs, which are always MPEG-2, with as much quality as there is space for:
   ExportQuality quality = ExportQuality::medium;
   ExportCodec codec = ExportCodec::h264;
   bool hardware = false;        // encode on the graphics card
 };
 
 // The name of the file without its extension, for instance
-// "Tatort.German.720p.HDTV.x264-VDR".
+// "Tatort.German.720p.HDTV.x264-VDR" or "Tatort.German.PAL.DVDR-VDR".
 struct ExportName {
   std::string title;
   time_t start = 0;
@@ -50,6 +54,7 @@ struct ExportName {
   int height = 0;               // 576, 720, 1080 or 2160
   bool hdr = false;
   ExportCodec codec = ExportCodec::h264;
+  bool dvd = false;             // instead of all the others
   std::string Get(void) const;
 };
 
@@ -90,6 +95,7 @@ private:
   void Work(void);
   void Run(Job &Job);
   bool Convert(Job &Job, const CutList &List, std::string &Error);
+  bool ConvertDvd(Job &Job, const CutList &List, std::string &Error);
   void SetState(Job &Job, State State);
   std::string Json(const Job &Job) const;
 public:
@@ -101,7 +107,7 @@ public:
   // The VAAPI render node, empty = automatic.
   void SetDevice(const std::string &Device) { device = Device; }
   // Finds out which encoders work. This may take some seconds, so better do it in advance.
-  void Probe(void) { if (!directory.empty()) Abilities(); }
+  void Probe(void);
   // Returns the JSON object of the new export, or of the one that is already running for
   // this recording. Code and Error tell why it's not possible.
   std::string Add(const ExportRequest &Request, std::string &Code, std::string &Error);

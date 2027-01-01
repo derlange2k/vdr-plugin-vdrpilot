@@ -66,6 +66,29 @@ inline std::string AvError(int Error)
   return s;
 }
 
+// Do both fields of the picture show different moments?
+inline bool IsInterlaced(const AVFrame *Frame, bool &TopFirst)
+{
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(58, 7, 100)
+  TopFirst = Frame->flags & AV_FRAME_FLAG_TOP_FIELD_FIRST;
+  return Frame->flags & AV_FRAME_FLAG_INTERLACED;
+#else
+  TopFirst = Frame->top_field_first;
+  return Frame->interlaced_frame;
+#endif
+}
+
+inline void SetInterlaced(AVFrame *Frame, bool TopFirst)
+{
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(58, 7, 100)
+  Frame->flags |= AV_FRAME_FLAG_INTERLACED;
+  Frame->flags = TopFirst ? Frame->flags | AV_FRAME_FLAG_TOP_FIELD_FIRST : Frame->flags & ~AV_FRAME_FLAG_TOP_FIELD_FIRST;
+#else
+  Frame->interlaced_frame = 1;
+  Frame->top_field_first = TopFirst;
+#endif
+}
+
 inline int FrameChannels(const AVFrame *Frame)
 {
 #ifdef PILOT_CH_LAYOUT

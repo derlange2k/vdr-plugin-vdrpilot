@@ -65,7 +65,7 @@ def line(item):
 class Vdr:
     """The state of the pretended VDR."""
 
-    def __init__(self, media=None, picture=None, login=None, clip=None, old=False, hardware=("h264", "h265"), logos=None):
+    def __init__(self, media=None, picture=None, login=None, clip=None, old=False, hardware=("h264", "h265"), logos=None, dvd=True):
         now = int(time.time())
         self.media, self.login, self.old, self.logos = media, login, old, logos
         self.clip = clip.read_bytes() if clip else None
@@ -100,6 +100,7 @@ class Vdr:
         ]}
         self.scans = 1
         self.exports, self.next_export = [], 1
+        self.formats = ["mkv"] + ["dvd"] * dvd
         self.encoders = {"software": ["h264", "h265"], "hardware": list(hardware)}
         self.sessions = {}
         self.log = []
@@ -352,7 +353,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.error(400, "bad_codec")
                 if args.get("encoder", "software") not in ("software", "hardware"):
                     return self.error(400, "bad_encoder")
-                if args.get("codec", "h264") not in vdr.encoders[args.get("encoder", "software")]:
+                if args.get("format", "mkv") not in ("mkv", "dvd"):
+                    return self.error(400, "bad_format")
+                if args.get("format") == "dvd" and "dvd" not in vdr.formats:
+                    return self.error(501, "no_dvd", "dvdauthor and genisoimage not installed")
+                if args.get("format") != "dvd" and args.get("codec", "h264") not in vdr.encoders[args.get("encoder", "software")]:
                     return self.error(501, "no_encoder")
                 if number == 5:
                     return self.error(409, "in_use_timer")
@@ -361,7 +366,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send(self.export(export))
                 vdr.exports = [e for e in vdr.exports if e["recording"] != number]
                 vdr.exports.append({"id": vdr.next_export, "recording": number, "start": recording["start"],
-                                    "title": recording["name"].split("~")[-1], **({"method": "whole"} if args.get("cut") == "0" else {}), "since": time.time()})
+                                    "title": recording["name"].split("~")[-1], **({"method": "whole"} if args.get("cut") == "0" else {}),
+                                    "format": args.get("format", "mkv"), "since": time.time()})
                 vdr.next_export += 1
                 return self.send(self.export(vdr.exports[-1]))
             if delete:
@@ -370,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
                 del vdr.recordings[number]
                 return self.send({})
         if path == ["exports"] and get and not vdr.old:
-            return self.send({"available": True, "encoders": vdr.encoders, "exports": [self.export(e) for e in vdr.exports]})
+            return self.send({"available": True, "encoders": vdr.encoders, "formats": vdr.formats, "exports": [self.export(e) for e in vdr.exports]})
         if path[:1] == ["exports"] and delete and not vdr.old:
             count = len(vdr.exports)
             vdr.exports = [e for e in vdr.exports if e["id"] != number]
@@ -396,7 +402,10 @@ class Handler(BaseHTTPRequestHandler):
                     {"method": "logo", "commercials": 3, "duration": 5310, "removed": 1290})
         if t < 42:
             return {**item, "state": "converting", "progress": round((t - 12) / 30, 3), "remaining": int(42 - t)}
-        return {**item, "state": "done", "file": f"/srv/export/{item['title'].replace(' ', '.')}.German.720p.HDTV.x264-VDR.mkv", "size": 3412345678}
+        name = f"/srv/export/{item['title'].replace(' ', '.')}.German"
+        if item["format"] == "dvd":
+            return {**item, "state": "done", "file": f"{name}.PAL.DVDR-VDR.iso", "size": 4561234567}
+        return {**item, "state": "done", "file": f"{name}.720p.HDTV.x264-VDR.mkv", "size": 3412345678}
 
     # MARK: List of channels
 

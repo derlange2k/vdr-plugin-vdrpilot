@@ -29,7 +29,7 @@ function overview() {
       link(t('VDR Server'), 'server', 'settings/server', { connected: t('Verbunden'), failed: t('Keine Verbindung') }[state.connection] ?? t('Verbinde …')),
       link(t('Darstellung'), 'palette', 'settings/appearance', t('Akzentfarbe und Vorschau')),
       link(t('Fernbedienung'), 'picture', 'settings/remote', t('Aktualisierung und Bildqualität')),
-      link(t('Aufnahmen'), 'film', 'settings/recordings', t('Export als MKV')),
+      link(t('Aufnahmen'), 'film', 'settings/recordings', t('Export als MKV oder DVD')),
       link(t('Timer'), 'timer', 'settings/timers', t('Vorlauf und Nachlauf')))));
   return { element, update };
 }
@@ -77,15 +77,22 @@ function remote() {
 function recordings() {
   const format = h('div');
   const codecNames = { h264: 'H.264/MPEG-4-AVC', h265: 'H.265/HEVC' };
+  const formatNames = { mkv: t('MKV-Datei'), dvd: t('DVD (ISO-Image)') };
   const encoderNames = { software: t('Software'), hardware: t('Hardware') };
   const choose = (name) => (value) => { store.set(name, value); update(); };
   let shown;
   const update = () => {
-    const { encoders, encoder, codecs, codec } = store.exportChoices();
-    const key = JSON.stringify([encoders, encoder, codecs, codec]);
+    const { formats, format: chosen, encoders, encoder, codecs, codec } = store.exportChoices();
+    const key = JSON.stringify([formats, chosen, encoders, encoder, codecs, codec]);
     if (key === shown) return; // don't close an open menu
     shown = key;
-    render(format, group(t('Export als MKV'), [
+    const formatGroup = group(t('Export'), [
+      row(t('Format'), select(formats.map((name) => [name, formatNames[name]]), chosen, choose('exportFormat'))),
+    ], chosen === 'dvd'
+      ? t('Der VDR erstellt ein Image für eine DVD mit 4,7 GB, ohne Menü. Das Bild wird auf 720 × 576 Punkte verkleinert und nutzt den Platz so gut wie möglich aus. Je länger die Aufnahme, desto schlechter die Qualität, mehr als 4 Stunden sind nicht möglich.')
+      : formats.includes('dvd') ? undefined : t('Für DVDs braucht der VDR die Programme dvdauthor und genisoimage und das Plugin vdrpilot ab Version 0.37.'));
+    if (chosen === 'dvd') return render(format, formatGroup);
+    render(format, formatGroup, group(undefined, [
       row(t('Encoder'), select(encoders.map((name) => [name, encoderNames[name]]), encoder, choose('exportEncoder'))),
     ], !encoders.length ? t('Auf dem VDR fehlt ein passender Video-Encoder.') : encoders.includes('hardware')
       ? t('Mit Hardware kodiert die Grafikkarte des VDR das Bild. Das ist meist schneller, bei gleicher Dateigröße ist das Bild aber etwas schlechter. Zur Wahl steht nur, was der VDR kann.')
@@ -102,7 +109,7 @@ function recordings() {
   return {
     element: screen(t('Aufnahmen'), format, group(undefined,
       [toggle(t('Werbung entfernen'), settings.removesCommercials, (on) => store.set('removesCommercials', on))],
-      t('Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die MKV-Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.'))),
+      t('Ausgeschaltet sucht der VDR beim Export nicht nach Werbung. Dann kommt die ganze Aufnahme in die Datei, auch mit Vor- und Nachlauf. Schnittmarken zählen dann nicht.'))),
     update,
   };
 }

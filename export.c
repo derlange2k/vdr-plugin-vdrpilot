@@ -1,11 +1,15 @@
 /*
- * export.c: Converting recordings without commercials to MKV files
+ * export.c: Converting recordings without commercials to MKV files and DVDs
  *
  * See the README file for copyright information and how to reach the author.
  *
  * The format: H.264 or H.265 at 25 pictures per second, square pixels, Dolby Digital sound.
  * x264 and x265 keep the quality constant, but the bit rate is limited to a part of what the
  * broadcast has. Encoders in hardware have no comparable mode, so they get this bit rate.
+ *
+ * DVDs: MPEG-2 with 720x576 pixels at 25 pictures per second, encoded in two passes with the bit
+ * rate that fills a disc with a single layer. Interlaced broadcasts remain interlaced, and 50
+ * pictures per second become 50 fields. dvd.c creates the disc's image.
  */
 
 #include "export.h"
@@ -17,10 +21,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <set>
 #include <vector>
 #if defined(__linux__)
 #include <sys/resource.h>
@@ -28,6 +34,7 @@
 #endif
 #include "audio.h"
 #include "demux.h"
+#include "dvd.h"
 #include "hdr.h"
 #include "hls.h"
 #include "pilotconfig.h"
@@ -79,6 +86,17 @@ bool ParseExportCodec(const std::string &Name, ExportCodec &Codec)
      Codec = ExportCodec::h264;
   else if (Name == "h265")
      Codec = ExportCodec::h265;
+  else
+     return Name.empty();
+  return true;
+}
+
+bool ParseExportFormat(const std::string &Name, ExportFormat &Format)
+{
+  if (Name == "mkv")
+     Format = ExportFormat::mkv;
+  else if (Name == "dvd")
+     Format = ExportFormat::dvd;
   else
      return Name.empty();
   return true;
@@ -169,6 +187,8 @@ std::string ExportName::Get(void) const
   name += dual ? ".German.DL" : ".German";
   if (fullScreen)
      name += ".FS";
+  if (dvd)
+     return name + ".PAL.DVDR-VDR";
   if (height >= 720)
      name += "." + std::to_string(height) + (height > 1080 ? "p.UHDTV" : "p.HDTV");
   else
@@ -186,7 +206,7 @@ struct Track {
   AVCodecID codec = AV_CODEC_ID_NONE;
   int channels = 0;
   int64_t bitRate = 0;
-  bool copy = false;         // it is Dolby Digital (Plus) already
+  bool copy = false;         // the format is suitable already
 };
 
 static std::string Language(const AVStream *Stream)
@@ -197,8 +217,8 @@ static std::string Language(const AVStream *Stream)
 }
 
 // The best track of each language, German first. Not those for people with impaired
-// vision or hearing.
-static std::vector<Track> SelectTracks(const AVFormatContext *Input)
+// vision or hearing. DVDs don't know Dolby Digital Plus.
+static std::vector<Track> SelectTracks(const AVFormatContext *Input, bool Dvd)
 {
   static const char *Special[] = { "mis", "mul", "qks", "qad", "nar", "und" };
   std::vector<Track> tracks;
@@ -214,8 +234,10 @@ static std::vector<Track> SelectTracks(const AVFormatContext *Input)
           t.language = Language(s);
           t.codec = par->codec_id;
           t.channels = channels;
-          t.copy = par->codec_id == AV_CODEC_ID_AC3 || par->codec_id == AV_CODEC_ID_EAC3;
           t.bitRate = par->bit_rate;
+          t.copy = par->codec_id == AV_CODEC_ID_AC3 || par->codec_id == AV_CODEC_ID_EAC3;
+          if (Dvd)
+             t.copy = par->codec_id == AV_CODEC_ID_AC3 && par->sample_rate == 48000 && t.bitRate > 0 && t.bitRate <= DVD_MAX_AUDIO_RATE;
           bool special = s->disposition & (AV_DISPOSITION_VISUAL_IMPAIRED | AV_DISPOSITION_HEARING_IMPAIRED);
           for (const char *l : Special)
               special |= t.language == l;
@@ -266,17 +288,18 @@ public:
   std::string Reason(int Error) const { return AvError(Error) + (text.empty() ? "" : " (" + text + ")"); }
 };
 
-// --- MkvWriter -------------------------------------------------------------
+// --- FileWriter -------------------------------------------------------------
 
-class MkvWriter {
+// An MKV file, or the MPEG program stream of a DVD.
+class FileWriter {
 private:
   AVFormatContext *muxer = NULL;
   std::string file;
   bool started = false, complete = false;
   int error = 0;
 public:
-  explicit MkvWriter(const std::string &File) :file(File) {}
-  ~MkvWriter()
+  explicit FileWriter(const std::string &File) :file(File) {}
+  ~FileWriter()
   {
     if (muxer) {
        if (muxer->pb)
@@ -286,9 +309,14 @@ public:
           unlink(file.c_str());
        }
   }
-  bool Open(void)
+  bool Open(bool Dvd = false)
   {
-    error = avformat_alloc_output_context2(&muxer, NULL, "matroska", NULL);
+    error = avformat_alloc_output_context2(&muxer, NULL, Dvd ? "dvd" : "matroska", NULL);
+    if (error >= 0 && Dvd) {
+       muxer->packet_size = 2048; // a sector
+       muxer->max_delay = 700000;
+       av_opt_set_int(muxer->priv_data, "muxrate", DVD_MUX_RATE, 0);
+       }
     if (error >= 0)
        error = avio_open(&muxer->pb, file.c_str(), AVIO_FLAG_WRITE);
     return error >= 0;
@@ -307,7 +335,7 @@ public:
        s->time_base = Encoder ? Encoder->time_base : TIMEBASE;
        if (Encoder && Encoder->codec_type == AVMEDIA_TYPE_VIDEO) {
           s->avg_frame_rate = s->r_frame_rate = Encoder->framerate;
-          s->sample_aspect_ratio = AVRational{ 1, 1 };
+          s->sample_aspect_ratio = Encoder->sample_aspect_ratio;
           }
        if (!Language.empty())
           av_dict_set(&s->metadata, "language", Language.c_str(), 0);
@@ -349,11 +377,11 @@ public:
        unlink(file.c_str());
     return complete;
   }
-  std::string Error(void) const { return AvError(error); }
+  std::string Error(void) const { return "can't write " + file + ": " + AvError(error); }
   static constexpr AVRational TIMEBASE = { 1, 90000 };
   };
 
-constexpr AVRational MkvWriter::TIMEBASE;
+constexpr AVRational FileWriter::TIMEBASE;
 
 // --- Picture ---------------------------------------------------------------
 
@@ -383,6 +411,16 @@ struct OutputFormat {
   AVPixelFormat pixels;
   AVColorPrimaries primaries;
   AVColorTransferCharacteristic transfer;
+  // The rest is for DVDs only:
+  bool dvd = false;
+  bool wide = true;                   // 16:9 instead of 4:3
+  enum { progressive, interlaced, combined } fields = progressive; // combined: two pictures become fields
+  AVRational sourceFps = { 25, 1 };
+  int pass = 1;
+  int64_t bitRate = 0;
+  std::shared_ptr<std::string> statistics; // of the first pass
+  int64_t pictures = 0;               // the first pass had, or 0
+  std::set<int64_t> chapters;         // numbers of the pictures they begin with
   bool Hdr(void) const { return transfer == AVCOL_TRC_ARIB_STD_B67 || transfer == AVCOL_TRC_SMPTE2084; }
 };
 
@@ -516,14 +554,19 @@ private:
   std::string error;
   std::string description;   // of the filters
   bool described = false;    // the encoder's settings are in the log
+  std::string statistics;    // for the second pass, the encoder changes them
+  bool topFirst = true;      // the order of the fields
   int Start(void);
   void SetX264(AVCodecContext *Context) const;
   void SetX265(AVCodecContext *Context) const;
+  void SetDvd(AVCodecContext *Context);
   int SetHardware(AVCodecContext *Context);
   int StartTrim(AVCodecID Codec);
   AVPixelFormat Pixels(void) const;
   bool EncodeUploaded(AVFrame *Frame);
   int StartGraph(void);
+  std::string MkvFilters(void) const;
+  std::string DvdFilters(const AVFrame *Frame);
   bool BuildGraph(const AVFrame *Frame);
   bool Drain(void);
   bool Encode(const AVFrame *Frame);
@@ -541,6 +584,7 @@ public:
   int64_t Recover(void) { waiting.reset(); lost = false; return pushed; }
   bool EndPart(void);
   bool Finish(void) { return Encode(NULL); }
+  int64_t Pictures(void) const { return next; }
   int64_t Position(void) const { return av_rescale(next, SECOND * format.fps.den, format.fps.num); }
   const std::string &Error(void) const { return error; }
 };
@@ -592,6 +636,10 @@ int PictureEncoder::Start(void)
         }
      return r;
      }
+  if (format.dvd) {
+     SetDvd(c);
+     return avcodec_open2(c, codec, NULL);
+     }
   c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
   if (format.codec == ExportCodec::h265)
      SetX265(c);
@@ -639,6 +687,52 @@ void PictureEncoder::SetX265(AVCodecContext *c) const
   av_opt_set(c->priv_data, "crf", Settings(format.quality).crf265, 0);
   // FFmpeg would only encode one picture at a time, 0 lets x265 decide:
   av_opt_set(c->priv_data, "x265-params", "open-gop=0:log-level=error:frame-threads=0", 0);
+}
+
+void PictureEncoder::SetDvd(AVCodecContext *c)
+{
+  av_reduce(&c->sample_aspect_ratio.num, &c->sample_aspect_ratio.den, (format.wide ? 16 : 4) * format.height, (format.wide ? 9 : 3) * format.width, 1000);
+  c->bit_rate = format.bitRate;
+  c->rc_max_rate = format.maxBitRate;
+  c->rc_buffer_size = DVD_VIDEO_BUFFER;
+  c->rc_initial_buffer_occupancy = DVD_VIDEO_BUFFER * 3 / 4;
+  // At most 15 are allowed. Players jump to these groups, so they have to be independent:
+  c->gop_size = 13;
+  c->max_b_frames = 2;
+  c->flags |= AV_CODEC_FLAG_CLOSED_GOP;
+  av_opt_set_int(c, "sc_threshold", 1000000000, AV_OPT_SEARCH_CHILDREN); // the only value that works with it
+  if (format.fields != OutputFormat::progressive)
+     c->flags |= AV_CODEC_FLAG_INTERLACED_DCT | AV_CODEC_FLAG_INTERLACED_ME;
+  c->mb_decision = FF_MB_DECISION_RD;
+  c->trellis = 2;
+  c->thread_type = FF_THREAD_SLICE;
+  c->thread_count = std::min(8, std::max(1, int(std::thread::hardware_concurrency())));
+  if (format.pass == 1)
+     c->flags |= AV_CODEC_FLAG_PASS1;
+  else {
+     statistics = *format.statistics;
+     c->flags |= AV_CODEC_FLAG_PASS2;
+     c->stats_in = &statistics[0]; // not freed by FFmpeg
+     }
+}
+
+// FFmpeg sets progressive_sequence if there are no fields, which isn't allowed on a DVD. Without
+// it, the pictures are still marked as progressive ones.
+static void CorrectSequence(AVPacket *Packet)
+{
+  if (av_packet_make_writable(Packet) < 0)
+     return;
+  uint8_t *p = Packet->data;
+  for (int i = 0; i + 8 < std::min(Packet->size, 400); i++) {
+      if (p[i] || p[i + 1] || p[i + 2] != 1)
+         continue;
+      if (p[i + 3] == 0xB5 && p[i + 4] >> 4 == 1)
+         p[i + 5] &= ~0x08; // progressive_sequence
+      else if (p[i + 3] == 0xB5 && p[i + 4] >> 4 == 8)
+         p[i + 7] |= 0x80;  // top_field_first
+      else if (p[i + 3] >= 0x01 && p[i + 3] <= 0xAF)
+         break; // the picture itself
+      }
 }
 
 // The format of the filtered pictures. Hardware mostly wants the colors interleaved.
@@ -745,16 +839,60 @@ int PictureEncoder::StartGraph(void)
   return r >= 0 ? avfilter_graph_config(graph.get(), NULL) : r;
 }
 
-bool PictureEncoder::BuildGraph(const AVFrame *Frame)
+// Everything between the source and the format. Fields are neither mixed nor do they change
+// places, so positions in interlaced pictures have to be multiples of 4 because of the colors.
+std::string PictureEncoder::DvdFilters(const AVFrame *Frame)
 {
-  width = Frame->width;
-  height = Frame->height;
-  pixels = Frame->format;
-  sar = Frame->sample_aspect_ratio;
-  std::string d = "buffer=video_size=" + std::to_string(width) + "x" + std::to_string(height) + ":pix_fmt=" + std::to_string(pixels) + ":time_base=1/90000:pixel_aspect=1/1";
-#if LIBAVFILTER_VERSION_MAJOR >= 10
-  d += ":colorspace=" + std::to_string(Frame->colorspace) + ":range=" + std::to_string(Frame->color_range);
-#endif
+  const bool keep = format.fields == OutputFormat::interlaced, combine = format.fields == OutputFormat::combined;
+  const int step = keep ? 4 : 2;
+  std::string d;
+  bool top = true;
+  if (!keep || !IsInterlaced(Frame, top))
+     top = true;
+  topFirst = top;
+  if (keep) {
+     // Films are scaled better if their pictures aren't treated as fields:
+     if (avfilter_get_by_name("idet"))
+        d += ",idet";
+     }
+  else if (!HighFrameRate(format.sourceFps) && height != 720 && height <= 1440)
+     d += ",yadif=mode=send_frame:deint=interlaced";
+  d += std::string(",fps=fps=") + (combine ? "50" : "25") + ":start_time=" + std::to_string(av_rescale(next - partStart, SECOND * format.fps.den, format.fps.num)) + "/90000";
+  int w = width, h = height;
+  if (width * int64_t(shape.height) == height * int64_t(shape.width) && av_cmp_q(sar.num > 0 ? sar : AVRational{ 1, 1 }, shape.sar) == 0) {
+     const int x = int(lrint(shape.left * width / 2)) * 2, y = int(lrint(shape.top * height / step)) * step;
+     w = (width - x - int(lrint(shape.right * width))) & ~1;
+     h = (height - y - int(lrint(shape.bottom * height))) / step * step;
+     if (w != width || h != height)
+        d += ",crop=" + std::to_string(w) + ":" + std::to_string(h) + ":" + std::to_string(x) + ":" + std::to_string(y);
+     }
+  const double aspect = double(w) / h * PixelAspect(width, height, sar), wanted = format.wide ? 16.0 / 9 : 4.0 / 3;
+  int sw = format.width, sh = format.height;
+  if (aspect < wanted * 0.99)
+     sw = int(lrint(format.width * aspect / wanted / 2)) * 2;
+  else if (aspect > wanted * 1.01)
+     sh = int(lrint(format.height * wanted / aspect / 4)) * 4;
+  const bool hd = height >= 720;
+  const char *matrix = Frame->colorspace == AVCOL_SPC_BT709 || (Frame->colorspace == AVCOL_SPC_UNSPECIFIED && hd) ? "bt709" :
+                       Frame->colorspace == AVCOL_SPC_BT2020_NCL || Frame->colorspace == AVCOL_SPC_BT2020_CL ? "bt2020" : "bt601";
+  // The scaler converts such colors by way of RGB in the original size, which takes several times as
+  // long as everything else together:
+  const bool convert = strcmp(matrix, "bt601") != 0, separate = convert && avfilter_get_by_name("colormatrix");
+  if (sw != w || sh != h || (convert && !separate))
+     d += ",scale=" + std::to_string(sw) + ":" + std::to_string(sh) + ":flags=spline+accurate_rnd+full_chroma_int" + (keep ? ":interl=-1" : "") +
+          (convert && !separate ? std::string(":in_color_matrix=") + matrix + ":out_color_matrix=bt601:out_range=tv" : "");
+  if (separate)
+     d += std::string(",format=yuv420p,colormatrix=src=") + matrix + ":dst=bt601";
+  if (sw != format.width || sh != format.height)
+     d += ",pad=" + std::to_string(format.width) + ":" + std::to_string(format.height) + ":" + std::to_string(((format.width - sw) / 2) & ~1) + ":" + std::to_string((format.height - sh) / 2 / step * step);
+  if (combine)
+     d += ",interlace=scan=tff";
+  return d;
+}
+
+std::string PictureEncoder::MkvFilters(void) const
+{
+  std::string d;
   if (height != 720 && height <= 1440) { // these are always progressive
      // Films are often broadcast as interlaced, although they aren't:
      if (!HighFrameRate(format.fps) && avfilter_get_by_name("idet"))
@@ -789,6 +927,20 @@ bool PictureEncoder::BuildGraph(const AVFrame *Frame)
      d += ",scale=" + std::to_string(sw) + ":" + std::to_string(sh) + ":flags=spline+accurate_rnd+full_chroma_int";
   if (sw != format.width || sh != format.height)
      d += ",pad=" + std::to_string(format.width) + ":" + std::to_string(format.height) + ":" + std::to_string(((format.width - sw) / 2) & ~1) + ":" + std::to_string(((format.height - sh) / 2) & ~1);
+  return d;
+}
+
+bool PictureEncoder::BuildGraph(const AVFrame *Frame)
+{
+  width = Frame->width;
+  height = Frame->height;
+  pixels = Frame->format;
+  sar = Frame->sample_aspect_ratio;
+  std::string d = "buffer=video_size=" + std::to_string(width) + "x" + std::to_string(height) + ":pix_fmt=" + std::to_string(pixels) + ":time_base=1/90000:pixel_aspect=1/1";
+#if LIBAVFILTER_VERSION_MAJOR >= 10
+  d += ":colorspace=" + std::to_string(Frame->colorspace) + ":range=" + std::to_string(Frame->color_range);
+#endif
+  d += format.dvd ? DvdFilters(Frame) : MkvFilters();
   d += std::string(",setsar=1,format=") + av_get_pix_fmt_name(Pixels()) + ",buffersink";
 
   if (!test)
@@ -829,7 +981,13 @@ bool PictureEncoder::Encode(const AVFrame *Frame)
            }
         if (r >= 0) {
            packet->duration = 1;
-           if (!described && !test && !format.encoder.hardware) {
+           if (format.dvd) {
+              if (format.fields == OutputFormat::progressive)
+                 CorrectSequence(packet.get());
+              if (format.pass == 1 && encoder->stats_out)
+                 *format.statistics += encoder->stats_out;
+              }
+           if (!described && !test && !format.encoder.hardware && !format.dvd) {
               described = true;
               // The encoders write their version and all of their settings into the first picture
               // or the header.
@@ -858,9 +1016,11 @@ bool PictureEncoder::Drain(void)
   FramePtr f(av_frame_alloc());
   int r;
   while ((r = av_buffersink_get_frame(sink, f.get())) >= 0) {
-        if (next < partStart + partPictures) {
+        if (next < partStart + partPictures && (!format.pictures || next < format.pictures)) {
+           f->pict_type = format.chapters.count(next) ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
            f->pts = next++;
-           f->pict_type = AV_PICTURE_TYPE_NONE;
+           if (format.fields != OutputFormat::progressive)
+              SetInterlaced(f.get(), topFirst);
            if (!EncodeUploaded(f.get()))
               return false;
            }
@@ -1195,6 +1355,15 @@ std::vector<Exporter::Ability> Exporter::Abilities(void)
   return abilities;
 }
 
+void Exporter::Probe(void)
+{
+  if (directory.empty())
+     return;
+  Abilities();
+  const std::string problem = DvdProblem();
+  PilotLog(PLOG_INFO, "export: DVD: %s", problem.empty() ? "ok" : problem.c_str());
+}
+
 // Live TV and recordings come first.
 static void LowerPriority(void)
 {
@@ -1241,7 +1410,14 @@ std::string Exporter::Add(const ExportRequest &Request, std::string &Code, std::
      Error = "VDR can't write to the directory " + directory;
      return "";
      }
-  for (const Ability &a : Abilities()) {
+  if (Request.format == ExportFormat::dvd) {
+     Error = DvdProblem();
+     if (!Error.empty()) {
+        Code = "no_dvd";
+        return "";
+        }
+     }
+  else for (const Ability &a : Abilities()) {
       if (a.hardware == Request.hardware && a.codec == Request.codec && !a.problem.empty()) {
          Code = "no_encoder";
          Error = a.problem;
@@ -1309,7 +1485,7 @@ std::string Exporter::Json(const Job &Job) const
 {
   static const char *States[] = { "waiting", "searching", "converting", "done", "failed" };
   static const char *Methods[] = { "none", "marks", "logo" };
-  std::string s = "{\"id\":" + std::to_string(Job.id) + ",\"recording\":" + std::to_string(Job.request.id) + ",\"start\":" + std::to_string((long long)Job.request.start) + ",\"title\":" + JsonString(Job.request.title) + ",\"state\":\"" + States[Job.state] + "\"";
+  std::string s = "{\"id\":" + std::to_string(Job.id) + ",\"recording\":" + std::to_string(Job.request.id) + ",\"start\":" + std::to_string((long long)Job.request.start) + ",\"title\":" + JsonString(Job.request.title) + ",\"format\":\"" + (Job.request.format == ExportFormat::dvd ? "dvd" : "mkv") + "\",\"state\":\"" + States[Job.state] + "\"";
   if (Job.state == searching || Job.state == converting) {
      s += ",\"progress\":" + Decimal(Job.progress, 3);
      const double seconds = difftime(time(NULL), Job.stateSince);
@@ -1338,7 +1514,10 @@ std::string Exporter::ListJson(void)
          if (a.problem.empty())
             e += std::string(e.empty() ? "" : ",") + (a.codec == ExportCodec::h265 ? "\"h265\"" : "\"h264\"");
          }
-     encoders = "\"encoders\":{\"software\":[" + names[0] + "],\"hardware\":[" + names[1] + "]},";
+     encoders = "\"encoders\":{\"software\":[" + names[0] + "],\"hardware\":[" + names[1] + "]},\"formats\":[" + (names[0].empty() && names[1].empty() ? "" : "\"mkv\"");
+     if (DvdProblem().empty()) // may be installed at any time
+        encoders += encoders.back() == '[' ? "\"dvd\"" : ",\"dvd\"";
+     encoders += "],";
      }
   std::lock_guard<std::mutex> lock(mutex);
   for (auto &j : jobs)
@@ -1394,7 +1573,7 @@ void Exporter::Run(Job &Job)
        Job.removed = std::max<int64_t>(0, reader.Length() - Job.length);
      }
      SetState(Job, converting);
-     ok = Convert(Job, list, error);
+     ok = Job.request.format == ExportFormat::dvd ? ConvertDvd(Job, list, error) : Convert(Job, list, error);
      }
   if (ok) {
      PilotLog(PLOG_INFO, "'%s' has been exported to %s", name.c_str(), Job.file.c_str());
@@ -1543,6 +1722,208 @@ static std::shared_ptr<AVBufferRef> SelectDecoder(RecordingReader &Reader, int64
   return use ? device : nullptr;
 }
 
+// Converts all parts of the recording. Writer is only needed if there are sound tracks. Device
+// may be NULL.
+static bool ConvertParts(const CutList &List, RecordingDemuxer &Demuxer, PictureEncoder &Pictures, const std::vector<std::unique_ptr<OutputTrack>> &Tracks, FileWriter *Writer,
+                         std::shared_ptr<AVBufferRef> Device, const std::atomic<bool> &Stop, const std::function<void(double Progress)> &Progress, std::string &Error)
+{
+  auto failed = [&](const std::string &Reason) {
+    Error = !Reason.empty() ? Reason : Writer ? Writer->Error() : "the video encoder failed";
+    return false;
+    };
+  const time_t started = time(NULL);
+  int logged = 0;     // tenths of the progress
+  int64_t before = 0; // length of the parts that have been converted
+  PacketPtr packet(av_packet_alloc());
+  for (const TimeSpan &part : List.parts) {
+      const int64_t base = Pictures.Position();
+      if (!Demuxer.Open(std::max<int64_t>(0, part.begin - SECOND / 2), Error))
+         return false;
+      StreamDecoder decoder(Device);
+      Pictures.BeginPart(part.Length());
+      int64_t shown = part.begin;
+      bool ended = false, ok = true;
+      int silent = 0;               // packets since the last picture
+      int64_t resume = -1;          // everything up to this time has been done already
+      std::vector<PacketPtr> kept;  // the last two groups of pictures, only with a graphics card
+      size_t group = 0;             // where the last one begins
+      auto picture = [&](FramePtr Frame) {
+        silent = 0;
+        if (Frame->pts == AV_NOPTS_VALUE || Frame->pts < part.begin - 100)
+           return true;
+        if (Frame->pts >= part.end - 100) {
+           ended = true;
+           return true;
+           }
+        shown = Frame->pts;
+        Frame->pts = std::max<int64_t>(0, Frame->pts - part.begin);
+        if (Frame->pts <= resume)
+           return true;
+        ok = Pictures.Push(std::move(Frame));
+        return ok;
+        };
+      // Other programs may use the graphics card as well, so it may fail at any time. The
+      // processor takes over then, beginning with the packets that have been kept.
+      auto decode = [&](const AVStream *Stream, const AVPacket *Packet) {
+        if (Device && Packet) {
+           if ((Packet->flags & AV_PKT_FLAG_KEY) && !kept.empty()) {
+              if (shown >= kept[group]->pts)
+                 kept.erase(kept.begin(), kept.begin() + group);
+              group = kept.size();
+              }
+           kept.emplace_back(av_packet_clone(Packet));
+           silent++;
+           }
+        bool result = decoder.Decode(Stream, Packet, picture, 4);
+        if (Device && (Pictures.Lost() || silent > 60)) {
+           PilotLog(PLOG_ERROR, "export: the graphics card has stopped decoding at %s, the processor continues", RecordingTime(shown).c_str());
+           Device.reset();
+           decoder = StreamDecoder();
+           resume = Pictures.Recover();
+           ok = result = true;
+           for (size_t i = 0; result && i < kept.size(); i++)
+               result = !kept[i] || decoder.Decode(Stream, kept[i].get(), picture, 4);
+           kept.clear();
+           if (result && !Packet)
+              result = decoder.Decode(NULL, NULL, picture);
+           }
+        return result;
+        };
+      const AVStream *videoStream = NULL;
+      for (auto &t : Tracks) {
+          t->received = part.begin;
+          t->decoder = StreamDecoder();
+          }
+      int64_t position = part.begin;
+      auto soundComplete = [&] {
+        for (auto &t : Tracks) {
+            if (t->received < part.end && position < part.end + SOUND_DELAY)
+               return false;
+            }
+        return true;
+        };
+      while (!(ended && soundComplete()) && Demuxer.Read(packet.get())) {
+            const AVStream *stream = Demuxer.Stream(packet.get());
+            if (Demuxer.IsVideo(packet.get())) {
+               if (packet->dts != AV_NOPTS_VALUE)
+                  position = packet->dts;
+               videoStream = stream;
+               if (!ended && !decode(stream, packet.get()))
+                  break;
+               const double progress = std::min(1.0, double(before + shown - part.begin) / std::max<int64_t>(1, List.Length()));
+               if (int(progress * 10) > logged) {
+                  logged = int(progress * 10);
+                  const double seconds = std::max(1.0, difftime(time(NULL), started));
+                  PilotLog(PLOG_INFO, "export: %d %% after %s, %s times real time", logged * 10, RecordingTime(int64_t(seconds) * SECOND).c_str(), Decimal(progress * List.Length() / SECOND / seconds, 2).c_str());
+                  }
+               Progress(progress);
+               continue;
+               }
+            for (auto &t : Tracks) {
+                if (t->track.pid != stream->id || stream->codecpar->codec_id != t->track.codec)
+                   continue;
+                t->received = packet->pts;
+                if (t->track.copy) {
+                   const int64_t duration = packet->duration > 0 ? packet->duration : 1536 * SECOND / 48000;
+                   int64_t time = packet->pts - part.begin;
+                   if (time < -duration / 2 || packet->pts >= part.end - duration / 2 || time + base < t->end - duration / 2)
+                      break;
+                   time = std::max(time + base, t->end);
+                   t->end = time + duration;
+                   packet->pts = packet->dts = time;
+                   packet->duration = duration;
+                   ok = Writer->Write(t->stream, packet.get(), FileWriter::TIMEBASE);
+                   }
+                else
+                   ok = t->decoder.Decode(stream, packet.get(), [&](FramePtr Frame) {
+                     if (Frame->pts == AV_NOPTS_VALUE || Frame->pts < part.begin || Frame->pts >= part.end)
+                        return true;
+                     Frame->pts += base - part.begin;
+                     return t->converter->Push(Frame.get());
+                     });
+                break;
+                }
+            if (!ok)
+               break;
+            }
+      if (Stop)
+         return false;
+      if (ok && !ended)
+         decode(videoStream, NULL);
+      if (!ok || !Pictures.EndPart())
+         return failed(Pictures.Error());
+      for (auto &t : Tracks) {
+          if (t->converter && !t->converter->FillUntil(Pictures.Position()))
+             return failed("can't convert the sound");
+          }
+      before += part.Length();
+      }
+  if (Pictures.Position() == 0)
+     return failed("no picture could be decoded");
+  if (!Pictures.Finish())
+     return failed(Pictures.Error());
+  return true;
+}
+
+// Prepares the sound tracks. The demuxer must know the streams.
+static bool AddSound(const std::vector<Track> &Sound, const RecordingDemuxer &Demuxer, bool Hd, FileWriter &Writer, std::vector<std::unique_ptr<OutputTrack>> &Tracks)
+{
+  for (const Track &t : Sound) {
+      Tracks.emplace_back(new OutputTrack);
+      OutputTrack *o = Tracks.back().get();
+      const bool first = Tracks.size() == 1;
+      o->track = t;
+      if (t.copy) {
+         for (unsigned i = 0; i < Demuxer.Input()->nb_streams; i++) {
+             const AVStream *s = Demuxer.Input()->streams[i];
+             if (s->id == t.pid)
+                o->stream = Writer.AddStream(NULL, s->codecpar, t.language, first);
+             }
+         continue;
+         }
+      const int channels = t.channels > 2 ? 6 : 2;
+      FileWriter *writer = &Writer;
+      o->converter.reset(new AudioTrack([writer, o](AVPacket *Packet, const AVCodecContext *Encoder) { writer->Write(o->stream, Packet, Encoder->time_base); }));
+      if (!o->converter->Open("ac3", channels > 2 ? Hd ? 448 : 384 : 192, 0, channels, 20))
+         return false;
+      o->stream = Writer.AddStream(o->converter->Encoder(), NULL, t.language, first);
+      }
+  return true;
+}
+
+static void LogSource(const AVFormatContext *Input, const CutList &List, double FramesPerSecond, int64_t BitRate)
+{
+  for (unsigned i = 0; i < Input->nb_streams; i++) {
+      const AVCodecParameters *p = Input->streams[i]->codecpar;
+      if (p->codec_type == AVMEDIA_TYPE_VIDEO)
+         PilotLog(PLOG_INFO, "export: video %s %dx%d, %lld kbit/s, pixel aspect %d:%d, %s pictures per second, black bars left %s %%, top %s %%, right %s %%, bottom %s %%", avcodec_get_name(p->codec_id),
+                  List.shape.width, List.shape.height, (long long)(BitRate / 1000), List.shape.sar.num, List.shape.sar.den, Decimal(FramesPerSecond, 2).c_str(),
+                  Decimal(100 * List.shape.left, 1).c_str(), Decimal(100 * List.shape.top, 1).c_str(), Decimal(100 * List.shape.right, 1).c_str(), Decimal(100 * List.shape.bottom, 1).c_str());
+      }
+}
+
+static void LogSound(const std::vector<std::unique_ptr<OutputTrack>> &Tracks)
+{
+  for (auto &t : Tracks)
+      PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels, %lld kbit/s -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
+               (long long)(t->track.bitRate / 1000),
+               t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");
+}
+
+// The complete path of a file that doesn't exist yet.
+static std::string FreeName(const std::string &Directory, ExportName &Name, const std::string &Extension)
+{
+  auto exists = [](const std::string &File) { return access(File.c_str(), F_OK) == 0; };
+  std::string file = Directory + "/" + Name.Get() + Extension;
+  if (exists(file)) {
+     Name.withDate = true;
+     file = Directory + "/" + Name.Get() + Extension;
+     for (int i = 2; exists(file); i++)
+         file = Directory + "/" + Name.Get() + "." + std::to_string(i) + Extension;
+     }
+  return file;
+}
+
 bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
 {
   RecordingReader reader(Job.request.directory, Job.request.framesPerSecond);
@@ -1559,11 +1940,7 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
      Error = "can't read the recording";
      return false;
      }
-  std::vector<std::unique_ptr<OutputTrack>> tracks;
-  for (const Track &t : SelectTracks(demuxer.Input())) {
-      tracks.emplace_back(new OutputTrack);
-      tracks.back()->track = t;
-      }
+  const std::vector<Track> sound = SelectTracks(demuxer.Input(), false);
 
   PictureShape shape = List.shape;
   const AVCodecParameters *video = NULL;
@@ -1599,22 +1976,14 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   ExportName name;
   name.title = Job.request.title;
   name.start = Job.request.start;
-  name.dual = tracks.size() > 1;
+  name.dual = sound.size() > 1;
   name.fullScreen = format.fullScreen;
   name.height = format.release;
   name.hdr = format.Hdr();
   name.codec = format.codec;
-  auto exists = [](const std::string &File) { return access(File.c_str(), F_OK) == 0; };
-  std::string file = directory + "/" + name.Get() + ".mkv";
-  if (exists(file)) {
-     name.withDate = true;
-     file = directory + "/" + name.Get() + ".mkv";
-     for (int i = 2; exists(file); i++)
-         file = directory + "/" + name.Get() + "." + std::to_string(i) + ".mkv";
-     }
-
+  const std::string file = FreeName(directory, name, ".mkv");
   const std::string partial = file + ".part";
-  MkvWriter writer(partial);
+  FileWriter writer(partial);
   auto failed = [&](const std::string &Reason) {
     if (Error.empty())
        Error = Reason;
@@ -1622,37 +1991,17 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
     };
   Error = "";
   if (!writer.Open())
-     return failed("can't write " + partial + ": " + writer.Error());
+     return failed(writer.Error());
   PictureEncoder pictures(shape, format, [&](AVPacket *Packet, AVRational TimeBase) { return writer.Write(0, Packet, TimeBase); });
   if (!pictures.Open())
      return failed(pictures.Error());
   writer.AddStream(pictures.Encoder(), NULL, "", true);
-  for (auto &t : tracks) {
-      const bool first = t == tracks.front();
-      if (t->track.copy) {
-         for (unsigned i = 0; i < demuxer.Input()->nb_streams; i++) {
-             const AVStream *s = demuxer.Input()->streams[i];
-             if (s->id == t->track.pid)
-                t->stream = writer.AddStream(NULL, s->codecpar, t->track.language, first);
-             }
-         continue;
-         }
-      OutputTrack *o = t.get();
-      const int channels = t->track.channels > 2 ? 6 : 2;
-      t->converter.reset(new AudioTrack([&writer, o](AVPacket *Packet, const AVCodecContext *Encoder) { writer.Write(o->stream, Packet, Encoder->time_base); }));
-      if (!t->converter->Open("ac3", channels > 2 ? format.release >= 720 ? 448 : 384 : 192, 0, channels, 20))
-         return failed("this FFmpeg can't encode Dolby Digital");
-      t->stream = writer.AddStream(t->converter->Encoder(), NULL, t->track.language, first);
-      }
+  std::vector<std::unique_ptr<OutputTrack>> tracks;
+  if (!AddSound(sound, demuxer, format.release >= 720, writer, tracks))
+     return failed("this FFmpeg can't encode Dolby Digital");
   if (!writer.Start(Job.request.title))
-     return failed("can't write " + partial + ": " + writer.Error());
-  for (unsigned i = 0; i < demuxer.Input()->nb_streams; i++) {
-      const AVCodecParameters *p = demuxer.Input()->streams[i]->codecpar;
-      if (p->codec_type == AVMEDIA_TYPE_VIDEO)
-         PilotLog(PLOG_INFO, "export: video %s %dx%d, %lld kbit/s, pixel aspect %d:%d, %s pictures per second, black bars left %s %%, top %s %%, right %s %%, bottom %s %%", avcodec_get_name(p->codec_id),
-                  shape.width, shape.height, (long long)(sourceBitRate / 1000), shape.sar.num, shape.sar.den, Decimal(Job.request.framesPerSecond, 2).c_str(),
-                  Decimal(100 * List.shape.left, 1).c_str(), Decimal(100 * List.shape.top, 1).c_str(), Decimal(100 * List.shape.right, 1).c_str(), Decimal(100 * List.shape.bottom, 1).c_str());
-      }
+     return failed(writer.Error());
+  LogSource(demuxer.Input(), List, Job.request.framesPerSecond, sourceBitRate);
   const bool h265 = format.codec == ExportCodec::h265;
   std::string settings;
   if (hardware)
@@ -1661,150 +2010,22 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
      settings = std::string("preset ") + (h265 ? "medium" : "slow") + ", CRF " + (h265 ? Settings(format.quality).crf265 : Settings(format.quality).crf);
   PilotLog(PLOG_INFO, "export: -> %s %dx%d %s%s, %d/%d pictures per second, quality %s: %s, at most %lld kbit/s", format.encoder.name.c_str(), format.width, format.height,
            av_get_pix_fmt_name(format.pixels), format.Hdr() ? " HDR" : "", format.fps.num, format.fps.den, Settings(format.quality).name, settings.c_str(), (long long)(pictures.Encoder()->rc_max_rate / 1000));
-  for (auto &t : tracks)
-      PilotLog(PLOG_INFO, "export: audio PID %d, %s, %s, %d channels, %lld kbit/s -> %s", t->track.pid, t->track.language.c_str(), avcodec_get_name(t->track.codec), t->track.channels,
-               (long long)(t->track.bitRate / 1000),
-               t->converter ? ("ac3, " + std::to_string(t->converter->Encoder()->bit_rate / 1000) + " kbit/s").c_str() : "copied");
+  LogSound(tracks);
   std::shared_ptr<AVBufferRef> decodingDevice;
   if (hardware)
      decodingDevice = SelectDecoder(reader, longest.begin + longest.Length() / 2, format.encoder, video ? video->codec_id : AV_CODEC_ID_NONE, Job.stop);
   PilotLog(PLOG_INFO, "export: writing to %s", partial.c_str());
 
   const time_t started = time(NULL);
-  int logged = 0;     // tenths of the progress
-  int64_t before = 0; // length of the parts that have been converted
-  PacketPtr packet(av_packet_alloc());
-  for (const TimeSpan &part : List.parts) {
-      const int64_t base = pictures.Position();
-      if (!demuxer.Open(std::max<int64_t>(0, part.begin - SECOND / 2), Error))
-         return false;
-      StreamDecoder decoder(decodingDevice);
-      pictures.BeginPart(part.Length());
-      int64_t shown = part.begin;
-      bool ended = false, ok = true;
-      int silent = 0;               // packets since the last picture
-      int64_t resume = -1;          // everything up to this time has been done already
-      std::vector<PacketPtr> kept;  // the last two groups of pictures, only with a graphics card
-      size_t group = 0;             // where the last one begins
-      auto picture = [&](FramePtr Frame) {
-        silent = 0;
-        if (Frame->pts == AV_NOPTS_VALUE || Frame->pts < part.begin - 100)
-           return true;
-        if (Frame->pts >= part.end - 100) {
-           ended = true;
-           return true;
-           }
-        shown = Frame->pts;
-        Frame->pts = std::max<int64_t>(0, Frame->pts - part.begin);
-        if (Frame->pts <= resume)
-           return true;
-        ok = pictures.Push(std::move(Frame));
-        return ok;
-        };
-      // Other programs may use the graphics card as well, so it may fail at any time. The
-      // processor takes over then, beginning with the packets that have been kept.
-      auto decode = [&](const AVStream *Stream, const AVPacket *Packet) {
-        if (decodingDevice && Packet) {
-           if ((Packet->flags & AV_PKT_FLAG_KEY) && !kept.empty()) {
-              if (shown >= kept[group]->pts)
-                 kept.erase(kept.begin(), kept.begin() + group);
-              group = kept.size();
-              }
-           kept.emplace_back(av_packet_clone(Packet));
-           silent++;
-           }
-        bool result = decoder.Decode(Stream, Packet, picture, 4);
-        if (decodingDevice && (pictures.Lost() || silent > 60)) {
-           PilotLog(PLOG_ERROR, "export: the graphics card has stopped decoding at %s, the processor continues", RecordingTime(shown).c_str());
-           decodingDevice.reset();
-           decoder = StreamDecoder();
-           resume = pictures.Recover();
-           ok = result = true;
-           for (size_t i = 0; result && i < kept.size(); i++)
-               result = !kept[i] || decoder.Decode(Stream, kept[i].get(), picture, 4);
-           kept.clear();
-           if (result && !Packet)
-              result = decoder.Decode(NULL, NULL, picture);
-           }
-        return result;
-        };
-      const AVStream *videoStream = NULL;
-      for (auto &t : tracks) {
-          t->received = part.begin;
-          t->decoder = StreamDecoder();
-          }
-      int64_t position = part.begin;
-      auto soundComplete = [&] {
-        for (auto &t : tracks) {
-            if (t->received < part.end && position < part.end + SOUND_DELAY)
-               return false;
-            }
-        return true;
-        };
-      while (!(ended && soundComplete()) && demuxer.Read(packet.get())) {
-            const AVStream *stream = demuxer.Stream(packet.get());
-            if (demuxer.IsVideo(packet.get())) {
-               if (packet->dts != AV_NOPTS_VALUE)
-                  position = packet->dts;
-               videoStream = stream;
-               if (!ended && !decode(stream, packet.get()))
-                  break;
-               const double progress = std::min(1.0, double(before + shown - part.begin) / std::max<int64_t>(1, List.Length()));
-               if (int(progress * 10) > logged) {
-                  logged = int(progress * 10);
-                  const double seconds = std::max(1.0, difftime(time(NULL), started));
-                  PilotLog(PLOG_INFO, "export: %d %% after %s, %s times real time", logged * 10, RecordingTime(int64_t(seconds) * SECOND).c_str(), Decimal(progress * List.Length() / SECOND / seconds, 2).c_str());
-                  }
-               std::lock_guard<std::mutex> lock(mutex);
-               Job.progress = progress;
-               continue;
-               }
-            for (auto &t : tracks) {
-                if (t->track.pid != stream->id || stream->codecpar->codec_id != t->track.codec)
-                   continue;
-                t->received = packet->pts;
-                if (t->track.copy) {
-                   const int64_t duration = packet->duration > 0 ? packet->duration : 1536 * SECOND / 48000;
-                   int64_t time = packet->pts - part.begin;
-                   if (time < -duration / 2 || packet->pts >= part.end - duration / 2 || time + base < t->end - duration / 2)
-                      break;
-                   time = std::max(time + base, t->end);
-                   t->end = time + duration;
-                   packet->pts = packet->dts = time;
-                   packet->duration = duration;
-                   ok = writer.Write(t->stream, packet.get(), MkvWriter::TIMEBASE);
-                   }
-                else
-                   ok = t->decoder.Decode(stream, packet.get(), [&](FramePtr Frame) {
-                     if (Frame->pts == AV_NOPTS_VALUE || Frame->pts < part.begin || Frame->pts >= part.end)
-                        return true;
-                     Frame->pts += base - part.begin;
-                     return t->converter->Push(Frame.get());
-                     });
-                break;
-                }
-            if (!ok)
-               break;
-            }
-      if (Job.stop)
-         return false;
-      if (ok && !ended)
-         decode(videoStream, NULL);
-      if (!ok || !pictures.EndPart())
-         return failed(pictures.Error().empty() ? "can't write " + partial + ": " + writer.Error() : pictures.Error());
-      for (auto &t : tracks) {
-          if (t->converter && !t->converter->FillUntil(pictures.Position()))
-             return failed("can't convert the sound");
-          }
-      before += part.Length();
-      }
-  if (pictures.Position() == 0)
-     return failed("no picture could be decoded");
-  if (!pictures.Finish())
-     return failed(pictures.Error().empty() ? "can't write " + partial + ": " + writer.Error() : pictures.Error());
+  auto progress = [&](double Progress) {
+    std::lock_guard<std::mutex> lock(mutex);
+    Job.progress = Progress;
+    };
+  if (!ConvertParts(List, demuxer, pictures, tracks, &writer, decodingDevice, Job.stop, progress, Error))
+     return false;
   int64_t size = 0;
   if (!writer.Finish(size))
-     return failed("can't write " + partial + ": " + writer.Error());
+     return failed(writer.Error());
   if (rename(partial.c_str(), file.c_str()) != 0) {
      Error = "can't write " + file + ": " + strerror(errno);
      unlink(partial.c_str());
@@ -1815,5 +2036,232 @@ bool Exporter::Convert(Job &Job, const CutList &List, std::string &Error)
   std::lock_guard<std::mutex> lock(mutex);
   Job.file = file;
   Job.size = size;
+  return true;
+}
+
+// --- DVD -------------------------------------------------------------------
+
+// Broadcasts with 50 pictures per second often show films with each picture twice. Then half of
+// the pictures are enough, otherwise two of them become the fields of one.
+static bool DoubledPictures(RecordingReader &Reader, const CutList &List, const std::atomic<bool> &Stop)
+{
+  const int positions = 8;
+  int doubled = 0, smooth = 0;
+  for (int i = 0; i < positions && !Stop; i++) {
+      int64_t position = List.Length() * (2 * i + 1) / (2 * positions);
+      for (const TimeSpan &p : List.parts) {
+          if (position < p.Length()) {
+             position += p.begin;
+             break;
+             }
+          position -= p.Length();
+          }
+      std::map<int64_t, std::vector<uint16_t>> samples;
+      DecodeSamples(Reader, position, nullptr, Stop, samples);
+      double change[2] = { 0, 0 };
+      int n = 0;
+      const std::vector<uint16_t> *last = NULL;
+      for (auto &s : samples) {
+          if (last && last->size() == s.second.size()) {
+             int64_t sum = 0;
+             for (size_t k = 0; k < last->size(); k++)
+                 sum += abs(int((*last)[k]) - int(s.second[k]));
+             change[n & 1] += double(sum) / last->size();
+             }
+          last = &s.second;
+          n++;
+          }
+      const double most = std::max(change[0], change[1]), least = std::min(change[0], change[1]);
+      if (n < 20 || most / n < 0.05)
+         continue; // nothing moves
+      (least < most * 0.4 ? doubled : smooth)++;
+      }
+  PilotLog(PLOG_INFO, "export: pictures are doubled at %d positions and not at %d", doubled, smooth);
+  return doubled > 3 * smooth;
+}
+
+bool Exporter::ConvertDvd(Job &Job, const CutList &List, std::string &Error)
+{
+  const time_t started = time(NULL);
+  RecordingReader reader(Job.request.directory, Job.request.framesPerSecond);
+  if (!reader.Load(Error))
+     return false;
+  RecordingDemuxer demuxer(reader, Job.stop);
+  const TimeSpan &longest = *std::max_element(List.parts.begin(), List.parts.end(), [](const TimeSpan &a, const TimeSpan &b) { return a.Length() < b.Length(); });
+  auto probe = [&] {
+    if (!demuxer.Open(longest.begin + longest.Length() / 2, Error))
+       return false;
+    if (demuxer.Probe())
+       return true;
+    Error = "can't read the recording";
+    return false;
+    };
+  const int64_t sourceBitRate = VideoBitRate(demuxer, List, Job.stop);
+  if (!probe())
+     return false;
+  const std::vector<Track> sound = SelectTracks(demuxer.Input(), true);
+  LogSource(demuxer.Input(), List, Job.request.framesPerSecond, sourceBitRate);
+  const PictureShape &shape = List.shape;
+  const bool hd = shape.height >= 720;
+  int64_t audioRate = 0;
+  for (const Track &t : sound)
+      audioRate += t.copy ? t.bitRate : t.channels > 2 ? hd ? 448000 : 384000 : 192000;
+  DvdPlan plan;
+  if (!PlanDvd(List.Length(), audioRate, 1, plan, Error))
+     return false;
+
+  OutputFormat format;
+  format.dvd = true;
+  format.encoder.name = "mpeg2video";
+  format.width = plan.width;
+  format.height = format.release = 576;
+  // The shape that leaves the smaller black borders:
+  format.wide = shape.width * (1 - shape.left - shape.right) * PixelAspect(shape.width, shape.height, shape.sar) / (shape.height * (1 - shape.top - shape.bottom)) > 1.54;
+  format.fullScreen = !format.wide;
+  format.fps = AVRational{ 25, 1 };
+  format.sourceFps = FrameRate(Job.request.framesPerSecond);
+  format.colorspace = AVCOL_SPC_BT470BG;
+  format.primaries = AVCOL_PRI_BT470BG;
+  format.transfer = AVCOL_TRC_GAMMA28;
+  format.quality = ExportQuality::medium;
+  format.codec = ExportCodec::h264; // unused
+  format.sourceColors = false;
+  format.pixels = AV_PIX_FMT_YUV420P;
+  format.bitRate = plan.bitRate;
+  format.maxBitRate = plan.maxBitRate;
+  if (HighFrameRate(format.sourceFps)) {
+     if (avfilter_get_by_name("interlace") && !DoubledPictures(reader, List, Job.stop))
+        format.fields = OutputFormat::combined;
+     }
+  else if (av_cmp_q(format.sourceFps, format.fps) == 0 && shape.height != 720 && shape.height <= 1440)
+     format.fields = OutputFormat::interlaced;
+  std::vector<int64_t> lengths;
+  for (const TimeSpan &p : List.parts)
+      lengths.push_back(av_rescale(p.Length(), 25, SECOND) * SECOND / 25);
+  DvdTitle title;
+  title.chapters = DvdChapters(lengths);
+  for (int64_t c : title.chapters)
+      format.chapters.insert(c * 25 / SECOND);
+  title.wide = format.wide;
+  for (const Track &t : sound)
+      title.languages.push_back(t.language);
+  title.label = CleanName(Job.request.title).substr(0, 32);
+  for (char &c : title.label)
+      c = c == '.' ? '_' : toupper(c);
+  if (title.label.empty())
+     title.label = "DVD";
+
+  ExportName name;
+  name.title = Job.request.title;
+  name.start = Job.request.start;
+  name.dual = sound.size() > 1;
+  name.fullScreen = format.fullScreen;
+  name.dvd = true;
+  const std::string file = FreeName(directory, name, ".iso");
+  // Two of the stream, the DVD's files and the image exist at the same time:
+  const double needed = 2.1 * (plan.bitRate + audioRate + 100000) / 8 * List.Length() / SECOND;
+  struct statvfs fs;
+  if (statvfs(directory.c_str(), &fs) == 0 && double(fs.f_bavail) * fs.f_frsize < needed) {
+     Error = "not enough free space in " + directory + ", " + Decimal(needed / 1e9, 1) + " GB are needed";
+     return false;
+     }
+  struct Temporary {
+    const std::string directory;
+    explicit Temporary(const std::string &Directory) :directory(Directory) { RemoveDirectory(directory); } // left over after a crash
+    ~Temporary() { RemoveDirectory(directory); }
+    } temporary(file + ".part");
+  if (mkdir(temporary.directory.c_str(), 0777) != 0) {
+     Error = "can't create " + temporary.directory + ": " + strerror(errno);
+     return false;
+     }
+  static const char *Fields[] = { "progressive", "interlaced", "two pictures as fields" };
+  PilotLog(PLOG_INFO, "export: -> DVD, mpeg2video %dx%d, %s, %s, %lld kbit/s, at most %lld kbit/s, %d chapters", format.width, format.height, format.wide ? "16:9" : "4:3", Fields[format.fields],
+           (long long)(plan.bitRate / 1000), (long long)(plan.maxBitRate / 1000), int(title.chapters.size()));
+
+  double begin = 0, share = 0.47;
+  auto progress = [&](double Progress) {
+    std::lock_guard<std::mutex> lock(mutex);
+    Job.progress = begin + Progress * share;
+    };
+  format.statistics = std::make_shared<std::string>();
+  {
+    PictureEncoder pictures(shape, format, [](AVPacket *, AVRational) { return true; });
+    if (!pictures.Open()) {
+       Error = pictures.Error();
+       return false;
+       }
+    if (!ConvertParts(List, demuxer, pictures, {}, NULL, nullptr, Job.stop, progress, Error))
+       return false;
+    format.pictures = pictures.Pictures();
+  }
+  PilotLog(PLOG_INFO, "export: first pass finished after %s", RecordingTime(int64_t(difftime(time(NULL), started)) * SECOND).c_str());
+  format.pass = 2;
+  title.video = temporary.directory + "/film.vob";
+  begin = share;
+  double scale = 1;
+  for (int attempt = 1; ; attempt++) {
+      FileWriter writer(title.video);
+      std::vector<std::unique_ptr<OutputTrack>> tracks;
+      if (!probe())
+         return false;
+      if (!writer.Open(true)) {
+         Error = writer.Error();
+         return false;
+         }
+      PictureEncoder pictures(shape, format, [&](AVPacket *Packet, AVRational TimeBase) { return writer.Write(0, Packet, TimeBase); });
+      if (!pictures.Open()) {
+         Error = pictures.Error();
+         return false;
+         }
+      writer.AddStream(pictures.Encoder(), NULL, "", true);
+      if (!AddSound(sound, demuxer, hd, writer, tracks)) {
+         Error = "this FFmpeg can't encode Dolby Digital";
+         return false;
+         }
+      if (attempt == 1)
+         LogSound(tracks);
+      if (!writer.Start(Job.request.title)) {
+         Error = writer.Error();
+         return false;
+         }
+      if (!ConvertParts(List, demuxer, pictures, tracks, &writer, nullptr, Job.stop, progress, Error))
+         return false;
+      int64_t size = 0;
+      if (!writer.Finish(size)) {
+         Error = writer.Error();
+         return false;
+         }
+      const int64_t most = DVD_CAPACITY - 20000000; // the navigation files are small
+      if (size <= most)
+         break;
+      if (attempt == 3) {
+         Error = "the result is too large for a DVD";
+         return false;
+         }
+      PilotLog(PLOG_INFO, "export: %s MB are too large for a DVD, trying again", Decimal(size / 1e6, 1).c_str());
+      scale *= 0.97 * most / size;
+      if (!PlanDvd(List.Length(), audioRate, scale, plan, Error))
+         return false;
+      format.bitRate = plan.bitRate; // the size of the picture has to remain the same
+      format.maxBitRate = plan.maxBitRate;
+      }
+  begin += share;
+  share = 1 - begin;
+  const std::string image = temporary.directory + "/dvd.iso";
+  if (!AuthorDvd(title, temporary.directory, image, Job.stop, progress, Error))
+     return false;
+  struct stat st;
+  if (stat(image.c_str(), &st) != 0 || st.st_size > DVD_CAPACITY) {
+     Error = "the image is too large for a DVD";
+     return false;
+     }
+  if (rename(image.c_str(), file.c_str()) != 0) {
+     Error = "can't write " + file + ": " + strerror(errno);
+     return false;
+     }
+  PilotLog(PLOG_INFO, "export: %s, %s MB, finished after %s", RecordingTime(List.Length()).c_str(), Decimal(st.st_size / 1e6, 1).c_str(), RecordingTime(int64_t(difftime(time(NULL), started)) * SECOND).c_str());
+  std::lock_guard<std::mutex> lock(mutex);
+  Job.file = file;
+  Job.size = st.st_size;
   return true;
 }

@@ -339,3 +339,11 @@ VDR Plugin 'vdrpilot' Revision History
 - /api/recordings now tells whether a recording has a Dolby Digital Plus sound track
   ("dolbyPlus"). Recordings with Dolby sound are read once again for this in the background.
 - Web app: the details of a recording show "Dolby Digital Plus" in this case.
+
+2027-01-01: Version 0.37.0
+
+- Recordings can be exported as DVDs as well, which can be chosen in the settings of the web
+  app. The result is an ISO image for a disc with a single layer, with chapters but without a
+  menu. This needs the programs dvdauthor and genisoimage.
+- /api/recordings/<id>/export has the new parameter "format", and /api/exports the new fields
+  "format" and "formats".

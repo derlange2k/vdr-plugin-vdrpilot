@@ -64,6 +64,7 @@ function describe({ error, message }) {
     case 'in_use_export': return t('Die Aufnahme wird gerade exportiert.');
     case 'no_export_directory': return t('Auf dem VDR ist kein Verzeichnis für Exporte eingestellt. Starte das Plugin vdrpilot mit der Option --export=<Verzeichnis>.');
     case 'cant_write': return t('Der VDR darf nicht in das Verzeichnis für Exporte schreiben.');
+    case 'no_dvd': return t('Auf dem VDR fehlen die Programme dvdauthor und genisoimage.');
     case 'too_many_exports': return t('Es warten schon zu viele Aufnahmen auf den Export.');
     case 'in_use': return t('Die Aufnahme wird gerade bearbeitet.');
     default: return message;
@@ -309,8 +310,8 @@ export const vdr = {
   }),
 
   /** Without commercials, runs in the background (plugin 0.26). */
-  startExport: (r, { removesCommercials, exportQuality: quality, exportCodec: codec, exportEncoder: encoder }) => since('0.26', t('Für den Export braucht der VDR das Plugin vdrpilot ab Version 0.26.'),
-    () => load(`/api/recordings/${r.id}/export`, { method: 'POST', query: { start: seconds(r.date), quality, codec, encoder, ...(!removesCommercials && { cut: 0 }) } })),
+  startExport: (r, { removesCommercials, exportQuality: quality, exportCodec: codec, exportEncoder: encoder, exportFormat: format }) => since('0.26', t('Für den Export braucht der VDR das Plugin vdrpilot ab Version 0.26.'),
+    () => load(`/api/recordings/${r.id}/export`, { method: 'POST', query: { start: seconds(r.date), quality, codec, encoder, ...(format === 'dvd' && { format }), ...(!removesCommercials && { cut: 0 }) } })),
   exports: () => get('/api/exports'),
   removeExport: (number) => load(`/api/exports/${number}`, { method: 'DELETE' }),
 

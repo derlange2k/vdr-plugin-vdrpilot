@@ -620,27 +620,28 @@ Errors: `404 unknown_recording`, `409 changed`
 
 ### POST /api/recordings/\<id\>/export
 
-(0.26.0) Finds the commercials and writes everything else to an MKV file in the directory given with the plugin's option `--export`. The recording itself isn't changed. This takes a long time, so the request only adds it to a queue, which is processed in the background with the lowest priority, one recording at a time. See "Exporting recordings" in the [README](README) for the format and how commercials are found.
+(0.26.0) Finds the commercials and writes everything else to an MKV file, or to the image of a DVD, in the directory given with the plugin's option `--export`. The recording itself isn't changed. This takes a long time, so the request only adds it to a queue, which is processed in the background with the lowest priority, one recording at a time. See "Exporting recordings" in the [README](README) for the format and how commercials are found.
 
 | Parameter | Description |
 |---|---|
 | `codec` | Optional, since 0.28.0. `h264` (default) or `h265`, which keeps the resolution and colors of UHD. Older versions ignore it. |
 | `cut` | Optional. `0` keeps the whole recording: commercials aren't searched for, and editing marks don't count. |
 | `encoder` | Optional, since 0.29.0. `software` (default) or `hardware`. See `encoders` in the [list of exports](#get-apiexports) for what works. Older versions ignore it. |
+| `format` | Optional, since 0.37.0. `mkv` (default) or `dvd` for an ISO image of a DVD-Video with at most 4.7 GB. `codec`, `encoder` and `quality` have no effect on a DVD. See `formats` in the [list of exports](#get-apiexports) for what works. Older versions ignore it and create an MKV file. |
 | `quality` | Optional, since 0.27.0. `low`, `medium` (default) or `high`, see the README. Older versions ignore it and create larger files. |
 | `start` | Optional, see [IDs](#ids-of-timers-and-recordings) |
 
 The reply is an [export](#get-apiexports). If this recording is already being exported or waiting, it is the existing one.
 
-Errors: `400 bad_quality`, `400 bad_codec`, `400 bad_encoder`, `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 old_format`, `503 too_many_exports`, `503 shutdown`
+Errors: `400 bad_quality`, `400 bad_codec`, `400 bad_encoder`, `400 bad_format` (0.37.0), `404 unknown_recording`, `409 changed`, `409 in_use_timer`, `409 in_use`, `500 cant_write`, `501 no_export_directory`, `501 no_encoder`, `501 no_dvd` (0.37.0, `dvdauthor` or `genisoimage` is missing), `501 old_format`, `503 too_many_exports`, `503 shutdown`
 
 ### GET /api/exports
 
 (0.26.0) The exports since VDR was started, in the order in which they are processed.
 
 ```json
-{"available":true,"encoders":{"software":["h264","h265"],"hardware":["h264"]},"exports":[
- {"id":3,"recording":12,"start":1798139700,"title":"Tatort","state":"converting","progress":0.412,"remaining":1260,"method":"logo","commercials":3,"duration":5310,"removed":1290}
+{"available":true,"encoders":{"software":["h264","h265"],"hardware":["h264"]},"formats":["mkv","dvd"],"exports":[
+ {"id":3,"recording":12,"start":1798139700,"title":"Tatort","format":"mkv","state":"converting","progress":0.412,"remaining":1260,"method":"logo","commercials":3,"duration":5310,"removed":1290}
 ]}
 ```
 
@@ -648,11 +649,14 @@ Errors: `400 bad_quality`, `400 bad_codec`, `400 bad_encoder`, `404 unknown_reco
 
 `encoders` (since 0.29.0, missing if `available` is `false`) lists the codecs that work with each encoder. All of them have been tested with a few pictures, so clients should only offer these. The first request after VDR's start may take a few seconds, because the encoders are still being tested.
 
+`formats` (since 0.37.0, missing if `available` is `false`) lists the possible values of `format`. Without it, only `mkv` is possible.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | number | Number of the export |
 | `recording`, `start` | number | ID and start time of the recording |
 | `title` | string | Title of the recording |
+| `format` | string | `mkv` or `dvd` (0.37.0) |
 | `state` | string | `waiting`, `searching` (for commercials), `converting`, `done` or `failed` |
 | `progress` | number | 0 to 1, only while `searching` or `converting`, for each of them separately |
 | `remaining` | number, optional | Estimated seconds until the file is complete, only while `converting` |

@@ -174,10 +174,14 @@ async function exportRecording(recording) {
   if (await store.startExport(recording)) location.hash = `#/recordings/${recording.id}`;
 }
 
+/** The format is chosen in the settings. */
+const exportTitle = () => (store.exportChoices().format === 'dvd' ? t('Als DVD exportieren') : t('Als MKV exportieren'));
+
 const isActive = (item) => ['waiting', 'searching', 'converting'].includes(item?.state);
 
 function exportCard(item) {
-  const title = { waiting: 'Wartet auf den Export …', searching: item.method === 'whole' ? 'Bereite Export vor …' : 'Suche Werbung …', converting: 'Exportiere als MKV …', done: 'Als MKV exportiert', failed: 'Export fehlgeschlagen' }[item.state];
+  const isDvd = item.format === 'dvd';
+  const title = { waiting: 'Wartet auf den Export …', searching: item.method === 'whole' ? 'Bereite Export vor …' : 'Suche Werbung …', converting: isDvd ? 'Exportiere als DVD …' : 'Exportiere als MKV …', done: isDvd ? 'Als DVD exportiert' : 'Als MKV exportiert', failed: 'Export fehlgeschlagen' }[item.state];
   const removed = item.removed >= 60 ? i18n.duration(item.removed) : undefined;
   const cut = { marks: removed && t('Nach Schnittmarken geschnitten, %@ entfernt', removed), logo: removed && t('%@ Werbung entfernt', removed), none: t('Keine Werbung gefunden'), whole: t('Ganze Aufnahme, ohne Suche nach Werbung') }[item.method];
   const label = isActive(item) ? t('Abbrechen') : t('Ausblenden');
@@ -322,7 +326,7 @@ function tile(recording) {
         recording.length && h('span', null, `${recording.length} h`))));
   contextMenu(element, () => [
     { title: t('Aufnahme streamen'), symbol: 'play', action: () => watch({ recording }) },
-    { title: t('Als MKV exportieren'), symbol: 'export', action: () => exportRecording(recording) },
+    { title: exportTitle(), symbol: 'export', action: () => exportRecording(recording) },
     { heading: t('Am Fernseher') },
     { title: t('Abspielen'), symbol: 'play', action: () => store.play(recording, false) },
     { title: t('Von vorn abspielen'), symbol: 'previous', action: () => store.play(recording, true) },
@@ -411,7 +415,7 @@ export function recordingScreen(number) {
         h('div', { class: 'recording-details' },
           key(t('Aufnahme streamen'), 'play', 'prominent', () => watch({ recording })),
           item && exportCard(item),
-          !isActive(item) && key(t('Als MKV exportieren'), 'export', 'glass export-button', startExport),
+          !isActive(item) && key(exportTitle(), 'export', 'glass export-button', startExport),
           h('p', { class: 'label' }, t('Am Fernseher')),
           h('div', { class: 'two' },
             key(t('Abspielen'), 'play', 'glass', () => store.play(recording, false)),

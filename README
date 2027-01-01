@@ -236,15 +236,15 @@ it is white itself, a dark background. Channels without a logo only show their n
 Exporting recordings
 --------------------
 
-The plugin can export recordings as MKV files without their commercials. Start it with
+The plugin can export recordings as MKV files or DVDs without their commercials. Start it with
 the directory where the files shall go:
 
   vdr -P "vdrpilot --export=/srv/video/export"
 
 The user that runs VDR must be allowed to write there. Then the app and the web app
-offer "Export as MKV" for every recording. Nothing but FFmpeg with libx264
-(and libx265 for H.265) is needed, or a graphics card that can encode. The recording
-itself isn't changed.
+offer to export every recording. Nothing but FFmpeg with libx264
+(and libx265 for H.265) is needed, or a graphics card that can encode. For DVDs see
+below. The recording itself isn't changed.
 
 Exporting runs in the background with the lowest priority, one recording at a time. It
 uses the processor unless hardware is chosen in the settings, so depending on the computer
@@ -344,6 +344,42 @@ The format of the files:
             hyphen. With H.265 it ends in .x265-VDR, no matter whether software or
             hardware is used. UHD is .2160p.UHDTV[.HDR]. The date is added if the file
             already exists
+
+DVD
+
+Instead of an MKV file the settings also offer an ISO image, ready to be burned on a DVD
+with a single layer (4.7 GB). This needs two more programs, which the plugin finds without
+being restarted:
+
+  apt install dvdauthor genisoimage
+
+The syslog shows "vdrpilot: export: DVD: ok", or what is missing. An FFmpeg with GPL parts,
+as in Debian and Ubuntu, is recommended: otherwise broadcasts with 50 pictures per second
+only get 25, and converting the colors takes much longer.
+
+  Size      The bit rate is chosen so that the recording fills the disc, but at most 8
+            Mbit/s. So short recordings don't use all of the space. Up to 90 minutes look very
+            good, 2 hours good, and 3 hours visibly worse. From about 3 1/2 hours on, or 3 hours
+            with two languages, only 352 instead of 720 columns are used. More than 4 hours are
+            refused
+  Video     MPEG-2, 720x576 (PAL), 25 pictures per second, 16:9 or 4:3, at most 13 pictures per
+            group, encoded in two passes by the processor. HDR and the colors of HD are
+            converted. Codec, quality and encoder in the settings don't matter
+            1080i and 576i stay interlaced, 720p and UHD with 50 pictures per second become 50
+            fields. If such a broadcast shows each picture twice, as with films, it gets 25
+            complete pictures
+  Sound     Dolby Digital up to 448 kbit/s is copied. Anything else, including Dolby Digital
+            Plus, is converted. German first, and one more language if there is one
+  Menu      None, the film begins at once. There are chapters where commercials have been cut
+            out, and every 5 minutes
+  Name      Title.German.PAL.DVDR-VDR.iso. The label of the disc is the title
+
+While it is being created, up to 10 GB are needed in the directory for exports, in a
+directory that ends in .iso.part. It is removed afterwards, also if the export fails or is
+cancelled. The graphics card isn't used, so UHD takes long.
+
+Subtitles and discs with two layers aren't supported. Recordings that don't have 25 or 50
+pictures per second are converted to 25, which may not look smooth.
 
 AirPlay
 -------
@@ -534,6 +570,7 @@ done.
   POST   /api/recordings/<id>/play      Optional ?from=begin
   POST   /api/recordings/<id>/export    Export without commercials as MKV. Optional:
                                         ?cut=0 (keep everything)
+                                        &format=mkv|dvd
                                         &quality=low|medium|high&codec=h264|h265
                                         &encoder=software|hardware
   GET    /api/exports                   State of the exports
@@ -559,13 +596,13 @@ itself (setup "DVB/Update channels"), it still does so after they have been edit
 VDR assigns new ids when it is restarted. DELETE, play and export therefore
 accept an optional ?start=<start time> and refuse (409 changed) if it doesn't match the id.
 
-More errors: 400 bad_timer, bad_quality, bad_codec, bad_encoder, bad_time, bad_text, bad_channel, bad_group, bad_position,
+More errors: 400 bad_timer, bad_quality, bad_codec, bad_encoder, bad_format, bad_time, bad_text, bad_channel, bad_group, bad_position,
 bad_line, no_channels, 409 duplicate_channel, channel_used, last_channel, 500 no_backup,
 413 bad_body, 404 unknown_key, unknown_timer,
 unknown_recording, unknown_event, 409 timer_recording, timer_automatic, in_use_timer,
 in_use_replay, in_use_export, in_use, 500 cant_delete, 503 cant_switch, keys_disabled, too_many_keys,
 for teletext 400 bad_page, 404 no_teletext, and for exports 404 unknown_export,
-500 cant_write, 501 no_export_directory, no_encoder, old_format, 503 too_many_exports.
+500 cant_write, 501 no_dvd, no_export_directory, no_encoder, old_format, 503 too_many_exports.
 
 Pictures without an output device
 ---------------------------------
