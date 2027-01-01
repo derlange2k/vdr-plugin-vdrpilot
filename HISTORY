@@ -347,3 +347,8 @@ VDR Plugin 'vdrpilot' Revision History
   menu. This needs the programs dvdauthor and genisoimage.
 - /api/recordings/<id>/export has the new parameter "format", and /api/exports the new fields
   "format" and "formats".
+
+2027-01-01: Version 0.37.1
+
+- DVDs: films with a clean picture use the space on the disc better. Up to now, the encoder
+  stopped at a certain quality even if there was still room.

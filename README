@@ -358,10 +358,10 @@ as in Debian and Ubuntu, is recommended: otherwise broadcasts with 50 pictures p
 only get 25, and converting the colors takes much longer.
 
   Size      The bit rate is chosen so that the recording fills the disc, but at most 8
-            Mbit/s. So short recordings don't use all of the space. Up to 90 minutes look very
-            good, 2 hours good, and 3 hours visibly worse. From about 3 1/2 hours on, or 3 hours
-            with two languages, only 352 instead of 720 columns are used. More than 4 hours are
-            refused
+            Mbit/s. So short recordings don't use all of the space, and neither do very clean
+            ones, which can't get any better. Up to 90 minutes look very good, 2 hours good, and
+            3 hours visibly worse. From about 3 1/2 hours on, or 3 hours with two languages, only
+            352 instead of 720 columns are used. More than 4 hours are refused
   Video     MPEG-2, 720x576 (PAL), 25 pictures per second, 16:9 or 4:3, at most 13 pictures per
             group, encoded in two passes by the processor. HDR and the colors of HD are
             converted. Codec, quality and encoder in the settings don't matter

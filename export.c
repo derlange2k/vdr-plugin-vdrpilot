@@ -705,6 +705,9 @@ void PictureEncoder::SetDvd(AVCodecContext *c)
      c->flags |= AV_CODEC_FLAG_INTERLACED_DCT | AV_CODEC_FLAG_INTERLACED_ME;
   c->mb_decision = FF_MB_DECISION_RD;
   c->trellis = 2;
+  // By default FFmpeg doesn't go below 2, which leaves a part of the disc empty with clean films:
+  c->qmin = 1;
+  av_opt_set_int(c, "lmin", FF_QP2LAMBDA, AV_OPT_SEARCH_CHILDREN);
   c->thread_type = FF_THREAD_SLICE;
   c->thread_count = std::min(8, std::max(1, int(std::thread::hardware_concurrency())));
   if (format.pass == 1)
